@@ -462,13 +462,27 @@ also disables the re-run on 401/expiry). Start Claude Code from a shell that doe
 
 ## Verify
 
+**macOS / Linux:**
 ```bash
 tok login          # or: aigw-token login (with the env vars set) — shows the link, waits for approval
 tok status         # token claims + seconds to expiry (never the token itself)
 ```
+
+**Windows (PowerShell):**
+```powershell
+& "$env:LOCALAPPDATA\aigw-token\bin\tok.cmd" login    # or C:\ProgramData\aigw-token\tok.cmd
+& "$env:LOCALAPPDATA\aigw-token\bin\tok.cmd" status
+```
+
 - `status` shows `sub`, `email_id`, `scopes` (`completions.write`), `portkey_workspace` (and `portkey_oid` on SaaS), no
   `email` claim, an `expires_in` matching your IdP policy (e.g. ~900 s in Okta, ~3600 s in Entra ID), and
   `refresh_token: "cached"`.
+- **After changing IdP claims or manifest settings:** `status` is read-only and never contacts the IdP. Run `logout`,
+  then `login`, then `status` to mint a fresh token with the updated claims.
+- **Testing in isolation (without touching your main `~/.claude/settings.json`):** Point `CLAUDE_CONFIG_DIR` at a
+  temporary folder containing your test `settings.json`:
+  - macOS/Linux: `CLAUDE_CONFIG_DIR=/tmp/claude-aigw-test claude`
+  - Windows (PowerShell): `$env:CLAUDE_CONFIG_DIR = 'C:\temp\claude-aigw-test'; claude`
 - In Claude Code, a session longer than the access token lifetime keeps working (silent renewal).
 - In **Strata Cloud Manager → AI Security → AI Gateway → Observability → Logs**, confirm requests show the user's email
   (`email_id`) and `auth_type=JWT`.
@@ -477,6 +491,8 @@ tok status         # token claims + seconds to expiry (never the token itself)
 
 | Symptom | Fix |
 |---|---|
+| `aigw-token: set AIGW_AUTH_MODE (device or client-credentials)` in Claude Code `/status` | `apiKeyHelper` ran without the `env` block (common with project-level `.claude/settings.local.json`). Use **Option B** (`tok` / `tok.cmd`), or place the config in user `~/.claude/settings.json` / `CLAUDE_CONFIG_DIR` |
+| `…\aigw-token.cmd is not recognized` (Windows) | Confirm both `aigw-token.cmd` and `aigw-token.ps1` exist at that path (per-user installs use `\bin`), use `%LOCALAPPDATA%` (not `$env:LOCALAPPDATA`), escape `\` as `\\`, and wrap paths with spaces in `\"...\"` |
 | `invalid_request: PKCE code challenge should be specified…` (Okta) | Set `AIGW_DEVICE_PKCE=0` |
 | `access_denied` or `no_matching_policy` (Okta) | User not assigned to the app, or no access policy rule allows Device Authorization for this app (step 2a) |
 | `AADSTS7000218` / client secret required (Entra ID) | Enable **Allow public client flows: Yes** under **Authentication → Advanced settings** (step 2b) |

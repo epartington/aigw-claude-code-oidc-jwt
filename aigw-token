@@ -27,6 +27,8 @@
 # Only the token goes to stdout. Messages go to stderr; Claude Code shows a failing helper's stderr in the session,
 # which is how the device-flow sign-in URL reaches the user.
 set -euo pipefail
+# Ensure Homebrew/local tools (e.g. jq on Apple Silicon macOS) are found when launched from GUI apps like VS Code
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
 : "${AIGW_AUTH_MODE:?set AIGW_AUTH_MODE (device or client-credentials)}"
 : "${OIDC_ISSUER:?set OIDC_ISSUER}"
