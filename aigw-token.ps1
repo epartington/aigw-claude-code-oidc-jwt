@@ -197,20 +197,20 @@ function Get-Prop($Obj, [string]$Name) {
 }
 
 # --- Configuration ---
-$script:AuthMode = $env:AIGW_AUTH_MODE
+$script:LogFile = if ($env:AIGW_TOKEN_LOG) { $env:AIGW_TOKEN_LOG } else { '' }
+$script:AuthMode = if ($env:AIGW_AUTH_MODE) { $env:AIGW_AUTH_MODE } else { '' }
 if ([string]::IsNullOrWhiteSpace($script:AuthMode)) { Fail 'set AIGW_AUTH_MODE (device or client-credentials)' }
 
-$script:Issuer = $env:OIDC_ISSUER
+$script:Issuer = if ($env:OIDC_ISSUER) { $env:OIDC_ISSUER } else { '' }
 if ([string]::IsNullOrWhiteSpace($script:Issuer)) { Fail 'set OIDC_ISSUER' }
 
-$script:ClientId = $env:OIDC_CLIENT_ID
+$script:ClientId = if ($env:OIDC_CLIENT_ID) { $env:OIDC_CLIENT_ID } else { '' }
 if ([string]::IsNullOrWhiteSpace($script:ClientId)) { Fail 'set OIDC_CLIENT_ID' }
 
 $script:Scope = if ($env:OIDC_SCOPE) { $env:OIDC_SCOPE } else { '' }
 $script:Margin = if ($env:AIGW_REFRESH_MARGIN) { [int]$env:AIGW_REFRESH_MARGIN } else { 60 }
 $script:RetryWindow = if ($env:AIGW_RETRY_WINDOW) { [int]$env:AIGW_RETRY_WINDOW } else { 5 }
 $script:HttpTimeout = if ($env:AIGW_HTTP_TIMEOUT) { [int]$env:AIGW_HTTP_TIMEOUT } else { 15 }
-$script:LogFile = if ($env:AIGW_TOKEN_LOG) { $env:AIGW_TOKEN_LOG } else { '' }
 $script:DevicePkce = if ($null -ne $env:AIGW_DEVICE_PKCE -and $env:AIGW_DEVICE_PKCE -ne '') { $env:AIGW_DEVICE_PKCE } else { '1' }
 
 if ($env:AIGW_TOKEN_CACHE) {

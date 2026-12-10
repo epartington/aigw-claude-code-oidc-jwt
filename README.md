@@ -453,7 +453,8 @@ and IdP:
 - **macOS / Linux:** Put `tok` next to `aigw-token`, edit its `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_SCOPE`, and set
   `"apiKeyHelper": "/path/to/tok"`.
 - **Windows:** Put `tok.ps1` and `tok.cmd` next to `aigw-token.ps1`, edit `tok.ps1` with your IdP values, and set
-  `"apiKeyHelper": "C:\\ProgramData\\aigw-token\\tok.cmd"`.
+  `"apiKeyHelper": "C:\\ProgramData\\aigw-token\\tok.cmd"` (machine-wide) or
+  `"apiKeyHelper": "\"%LOCALAPPDATA%\\aigw-token\\bin\\tok.cmd\""` (per-user).
 - Keep `ANTHROPIC_BASE_URL` (and `ANTHROPIC_MODEL` if used) in the settings `env`.
 
 Either way: **don't set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`** (they override the helper; `ANTHROPIC_AUTH_TOKEN`
