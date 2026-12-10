@@ -72,7 +72,8 @@ function Get-UnixNow {
 }
 
 function Get-FileMtimeUnix([string]$Path) {
-  return [int64][DateTimeOffset]([System.IO.File]::GetLastWriteTimeUtc($Path)).ToUnixTimeSeconds()
+  $dto = [DateTimeOffset]([System.IO.File]::GetLastWriteTimeUtc($Path))
+  return [int64]$dto.ToUnixTimeSeconds()
 }
 
 function Write-AtomicUtf8([string]$Path, [string]$Content) {
