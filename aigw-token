@@ -233,7 +233,7 @@ cmd_logout() {
 cmd_status() {
   [ -f "$TOKENS" ] || { echo "No cached token."; return; }
   jwt_claims "$(jq -r .access_token "$TOKENS")" | jq --argjson now "$NOW" \
-    '{iss, sub, email_id, email, scope, portkey_oid, portkey_workspace, defaults, expires_in: (.exp - $now)}'
+    '{iss, sub, email_id, email, scopes, scope, scp, portkey_oid, portkey_workspace, defaults, expires_in: (.exp - $now)}'
   jq '{refresh_token: (if .refresh_token then "cached" else "none" end)}' "$TOKENS"
 }
 

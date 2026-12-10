@@ -1,0 +1,12 @@
+{
+  "apiKeyHelper": "C:\\ProgramData\\aigw-token\\aigw-token.cmd",
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://<gateway-host>",
+    "ANTHROPIC_MODEL": "<model-id>",
+    "AIGW_AUTH_MODE": "device",
+    "OIDC_ISSUER": "https://<your-idp-issuer>",
+    "OIDC_CLIENT_ID": "<public-app-client-id>",
+    "OIDC_SCOPE": "openid profile offline_access <gateway-scopes>",
+    "AIGW_DEVICE_PKCE": "0"
+  }
+}

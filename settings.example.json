@@ -2,12 +2,11 @@
   "apiKeyHelper": "/usr/local/bin/aigw-token",
   "env": {
     "ANTHROPIC_BASE_URL": "https://<gateway-host>",
-    "ANTHROPIC_CUSTOM_HEADERS": "x-portkey-config: <config-id>",
     "ANTHROPIC_MODEL": "<model-id>",
     "AIGW_AUTH_MODE": "device",
-    "OIDC_ISSUER": "https://<your-okta-domain>/oauth2/<auth-server-id>",
-    "OIDC_CLIENT_ID": "<native-app-client-id>",
-    "OIDC_SCOPE": "openid offline_access completions.write",
+    "OIDC_ISSUER": "https://<your-idp-issuer>",
+    "OIDC_CLIENT_ID": "<public-app-client-id>",
+    "OIDC_SCOPE": "openid profile offline_access <gateway-scopes>",
     "AIGW_DEVICE_PKCE": "0"
   }
 }

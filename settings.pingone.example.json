@@ -1,0 +1,12 @@
+{
+  "apiKeyHelper": "/usr/local/bin/aigw-token",
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://<gateway-host>",
+    "ANTHROPIC_MODEL": "<model-id>",
+    "AIGW_AUTH_MODE": "device",
+    "OIDC_ISSUER": "https://auth.pingone.com/<environment-id>/as",
+    "OIDC_CLIENT_ID": "<pingone-client-id>",
+    "OIDC_SCOPE": "openid profile completions.write",
+    "AIGW_DEVICE_PKCE": "0"
+  }
+}

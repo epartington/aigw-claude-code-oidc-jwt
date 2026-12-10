@@ -1,0 +1,12 @@
+{
+  "apiKeyHelper": "/usr/local/bin/aigw-token",
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://<gateway-host>",
+    "ANTHROPIC_MODEL": "<model-id>",
+    "AIGW_AUTH_MODE": "device",
+    "OIDC_ISSUER": "https://<your-okta-domain>/oauth2/default",
+    "OIDC_CLIENT_ID": "<okta-native-app-client-id>",
+    "OIDC_SCOPE": "openid profile offline_access",
+    "AIGW_DEVICE_PKCE": "0"
+  }
+}

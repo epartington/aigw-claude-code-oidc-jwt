@@ -1,0 +1,12 @@
+{
+  "apiKeyHelper": "/usr/local/bin/aigw-token",
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://<gateway-host>",
+    "ANTHROPIC_MODEL": "<model-id>",
+    "AIGW_AUTH_MODE": "device",
+    "OIDC_ISSUER": "https://login.microsoftonline.com/<tenant-id>/v2.0",
+    "OIDC_CLIENT_ID": "<entra-app-client-id>",
+    "OIDC_SCOPE": "openid profile offline_access api://<entra-app-client-id>/completions.write",
+    "AIGW_DEVICE_PKCE": "0"
+  }
+}

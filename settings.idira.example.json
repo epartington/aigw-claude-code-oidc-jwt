@@ -1,0 +1,12 @@
+{
+  "apiKeyHelper": "/usr/local/bin/aigw-token",
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://<gateway-host>",
+    "ANTHROPIC_MODEL": "<model-id>",
+    "AIGW_AUTH_MODE": "device",
+    "OIDC_ISSUER": "https://<your-tenant>.id.cyberark.cloud/<app-id>/",
+    "OIDC_CLIENT_ID": "<idira-client-id>",
+    "OIDC_SCOPE": "openid profile completions.write",
+    "AIGW_DEVICE_PKCE": "0"
+  }
+}

@@ -2,9 +2,19 @@
 # Wrapper: runs aigw-token with your IdP settings. Usage: tok [login|status|logout|token]
 D="$(cd "$(dirname "$0")" && pwd)"
 export AIGW_AUTH_MODE=device
-export OIDC_ISSUER="https://<your-okta-domain>/oauth2/<auth-server-id>"   # e.g. .../oauth2/default
-export OIDC_CLIENT_ID="<native-app-client-id>"
-export OIDC_SCOPE="openid offline_access completions.write"
+# OIDC_ISSUER examples:
+#   Okta:     https://<your-okta-domain>/oauth2/default
+#   Entra ID: https://login.microsoftonline.com/<tenant-id>/v2.0
+#   PingOne:  https://auth.pingone.com/<environment-id>/as
+#   Idira:    https://<your-tenant>.id.cyberark.cloud/<app-id>/
+export OIDC_ISSUER="https://<your-idp-issuer>"
+export OIDC_CLIENT_ID="<public-app-client-id>"
+# OIDC_SCOPE examples:
+#   Okta:     openid profile offline_access
+#   Entra ID: openid profile offline_access api://<entra-app-client-id>/completions.write
+#   PingOne:  openid profile completions.write
+#   Idira:    openid profile completions.write
+export OIDC_SCOPE="openid profile offline_access <gateway-scopes>"
 export AIGW_DEVICE_PKCE=0
 export AIGW_TOKEN_CACHE="$D/.cache"
 export AIGW_TOKEN_LOG="$D/helper.log"
