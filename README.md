@@ -44,7 +44,7 @@ install -m 755 aigw-token /usr/local/bin/aigw-token      # or ~/.local/bin (sudo
 git clone https://github.com/epartington/aigw-claude-code-oidc-jwt.git
 cd aigw-claude-code-oidc-jwt
 New-Item -ItemType Directory -Force C:\ProgramData\aigw-token | Out-Null
-Copy-Item aigw-token.ps1, aigw-token.cmd C:\ProgramData\aigw-token\
+Copy-Item aigw-token.ps1, aigw-token.cmd C:\ProgramData\aigw-token
 # then: copy settings.windows.okta.example.json or settings.windows.entra.example.json -> $env:USERPROFILE\.claude\settings.json,
 # fill in the <...> values, run `claude`, and approve the sign-in link once
 ```
@@ -325,16 +325,18 @@ Don't put the scripts under `~/Documents`, `~/Desktop` or `~/Downloads` (macOS p
   ```powershell
   # Machine-wide (recommended for managed settings; requires elevated PowerShell for ProgramData):
   New-Item -ItemType Directory -Force C:\ProgramData\aigw-token | Out-Null
-  Copy-Item aigw-token.ps1, aigw-token.cmd C:\ProgramData\aigw-token\
-  Copy-Item tok.ps1, tok.cmd C:\ProgramData\aigw-token\   # optional wrapper (Option B)
+  Copy-Item aigw-token.ps1, aigw-token.cmd C:\ProgramData\aigw-token
+  Copy-Item tok.ps1, tok.cmd C:\ProgramData\aigw-token     # optional wrapper (Option B)
 
   # Or per-user (no admin required):
   # $dest = "$env:LOCALAPPDATA\aigw-token\bin"
   # New-Item -ItemType Directory -Force $dest | Out-Null
-  # Copy-Item aigw-token.ps1, aigw-token.cmd, tok.ps1, tok.cmd $dest\
+  # Copy-Item aigw-token.ps1, aigw-token.cmd, tok.ps1, tok.cmd $dest
   ```
 - **JSON path escaping:** In `%USERPROFILE%\.claude\settings.json` (or Windows managed settings), escape backslashes
-  in `apiKeyHelper`, e.g. `"apiKeyHelper": "C:\\ProgramData\\aigw-token\\aigw-token.cmd"`.
+  in `apiKeyHelper`:
+  - Machine-wide: `"apiKeyHelper": "C:\\ProgramData\\aigw-token\\aigw-token.cmd"`
+  - Per-user (`$env:LOCALAPPDATA\aigw-token\bin`, generic across users): `"apiKeyHelper": "\"%LOCALAPPDATA%\\aigw-token\\bin\\aigw-token.cmd\""` *(uses `cmd.exe` `%LOCALAPPDATA%` expansion rather than `$env:LOCALAPPDATA`, with inner quotes in case the Windows username contains spaces)*
 - *(Note: `aigw-token.cmd` invokes `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ...`. If your
   organization enforces `AllSigned` via GPO, sign `aigw-token.ps1` with your internal code-signing certificate.)*
 
@@ -420,8 +422,14 @@ and IdP:
     ```
 - **Windows** (`%USERPROFILE%\.claude\settings.json`) — use `settings.windows.okta.example.json`,
   `settings.windows.entra.example.json`, `settings.windows.pingone.example.json`, `settings.windows.idira.example.json`,
-  or `settings.windows.example.json`. The `env` block is identical; only `apiKeyHelper` changes to the JSON-escaped
-  Windows path:
+  or `settings.windows.example.json`. The `env` block is identical; choose the `apiKeyHelper` path matching your install
+  location:
+  - **Machine-wide (`C:\ProgramData\aigw-token`):**
+    `"apiKeyHelper": "C:\\ProgramData\\aigw-token\\aigw-token.cmd"`
+  - **Per-user (`$env:LOCALAPPDATA\aigw-token\bin`, portable across users):**
+    `"apiKeyHelper": "\"%LOCALAPPDATA%\\aigw-token\\bin\\aigw-token.cmd\""` *(Claude Code runs `apiKeyHelper` via
+    `cmd.exe` on Windows, which expands `%LOCALAPPDATA%`; inner quotes handle usernames with spaces)*
+
   ```json
   {
     "apiKeyHelper": "C:\\ProgramData\\aigw-token\\aigw-token.cmd",
