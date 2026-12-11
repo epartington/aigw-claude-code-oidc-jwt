@@ -78,9 +78,9 @@ Device Authorization only when running in a headless/SSH session—provided IdP 
 
 ## Divergences Between the Reference Guide and This Repository (`aigw-token`)
 
-The [README](README.md) aligns with the
+The [device-flow/README.md](device-flow/README.md) guide aligns with the
 [Palo Alto Networks reference guide](https://live.paloaltonetworks.com/t5/community-blogs/how-to-configure-idira-microsoft-entra-id-okta-pingone-sign-in/ba-p/1432851)
-for **Strata Cloud Manager setup, JWT claims,
+(and [auth-code-pkce/README.md](auth-code-pkce/README.md)) for **Strata Cloud Manager setup, JWT claims,
 scopes, and JWKS URLs**, and diverges **only where required for the Device Authorization flow**:
 
 | Area | Reference Guide (Auth Code + PKCE) | This Repo (`aigw-token`, Device Flow) |
