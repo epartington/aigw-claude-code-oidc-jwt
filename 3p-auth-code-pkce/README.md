@@ -1,12 +1,19 @@
-# Authorization Code + PKCE Flow (Localhost Callback)
+# 3P Inference — Authorization Code + PKCE Flow (Localhost Callback)
 
-Setup guide for the **OAuth 2.0 Authorization Code + PKCE with `127.0.0.1` loopback callback** flow, aligned directly
-with the
+> **Supported Mode: 3P Inference / Gateway-Managed Credentials ONLY (`apiKeyHelper`)**
+> Use this directory when the Prisma AIRS AI Gateway holds your upstream provider credentials (**Amazon Bedrock**,
+> **Google Vertex AI**, **Azure AI Foundry**, or a gateway-managed Anthropic API key).
+> **This will NOT work for Anthropic Enterprise per-seat (`claude login`) passthrough:** `apiKeyHelper` replaces
+> Claude Code's native Anthropic OAuth token, causing downstream Anthropic to return `x-api-key missing or invalid`.
+> See **[../README.md](../README.md#deployment-modes-3p-inference-vs-anthropic-enterprise-per-seat)** for details.
+
+Setup guide and zero-dependency helpers for the **OAuth 2.0 Authorization Code + PKCE with `127.0.0.1` loopback
+callback** flow, aligned directly with the
 [Palo Alto Networks Prisma AIRS AI Gateway OIDC JWT reference guide](https://live.paloaltonetworks.com/t5/community-blogs/how-to-configure-idira-microsoft-entra-id-okta-pingone-sign-in/ba-p/1432851).
 
 > **New to this repo?** Read the top-level **[README.md](../README.md)** for shared Strata Cloud Manager / Gateway setup,
 > and **[AUTH-FLOWS.md](../AUTH-FLOWS.md)** for when to choose Authorization Code + PKCE vs. Device Authorization
-> (**[../device-flow/README.md](../device-flow/README.md)**).
+> (**[../3p-device-flow/README.md](../3p-device-flow/README.md)**).
 
 ## Files
 
@@ -25,7 +32,7 @@ with the
 **macOS / Linux (Python 3 stdlib — no `pip`, `jq`, `curl`, or `openssl` required):**
 ```bash
 git clone https://github.com/epartington/aigw-claude-code-oidc-jwt.git
-cd aigw-claude-code-oidc-jwt/auth-code-pkce
+cd aigw-claude-code-oidc-jwt/3p-auth-code-pkce
 python3 --version
 install -m 755 aigw-token-pkce /usr/local/bin/aigw-token-pkce   # or ~/.local/bin
 # then: copy settings.okta.example.json or settings.entra.example.json -> ~/.claude/settings.json,
@@ -35,7 +42,7 @@ install -m 755 aigw-token-pkce /usr/local/bin/aigw-token-pkce   # or ~/.local/bi
 **Windows (native PowerShell — zero external dependencies):**
 ```powershell
 git clone https://github.com/epartington/aigw-claude-code-oidc-jwt.git
-cd aigw-claude-code-oidc-jwt\auth-code-pkce
+cd aigw-claude-code-oidc-jwt\3p-auth-code-pkce
 New-Item -ItemType Directory -Force C:\ProgramData\aigw-token-pkce | Out-Null
 Copy-Item aigw-token-pkce.ps1, aigw-token-pkce.cmd C:\ProgramData\aigw-token-pkce
 # then: copy settings.windows.okta.example.json or settings.windows.entra.example.json -> $env:USERPROFILE\.claude\settings.json,
@@ -67,7 +74,7 @@ Complete **Step 1 (Collect values from Strata Cloud Manager)** in
 
 ## 2. Configure your IdP (Authorization Code + PKCE)
 
-Unlike the Device Authorization flow in [../device-flow/](../device-flow/), this flow uses **Authorization Code + PKCE
+Unlike the Device Authorization flow in [../3p-device-flow/](../3p-device-flow/), this flow uses **Authorization Code + PKCE
 (`S256`)** and **`127.0.0.1` redirect URIs**—matching the Palo Alto Networks reference guide verbatim and working even
 in tenants that block Device Code Flow via Conditional Access.
 
@@ -181,7 +188,7 @@ URL + Block Inline Configurations).
 #### macOS / Linux
 - **Requirements:** `python3` (standard library only — no third-party packages, no `jq`, no `curl`) and **Claude Code
   2.1.246+**.
-- **Install** (run from inside `auth-code-pkce/`):
+- **Install** (run from inside `3p-auth-code-pkce/`):
   ```bash
   install -m 755 aigw-token-pkce /usr/local/bin/aigw-token-pkce   # or ~/.local/bin
   install -m 755 tok /usr/local/bin/tok                           # optional wrapper (Option B)
@@ -192,7 +199,7 @@ URL + Block Inline Configurations).
 - **Requirements:** Windows 10/11 built-in **Windows PowerShell 5.1** (or PowerShell 7+) and **Claude Code 2.1.246+**.
   Uses `System.Net.HttpListener` on `http://127.0.0.1:8126/` (served via Windows HTTP.sys with no firewall prompts) and
   restricts `%LOCALAPPDATA%\aigw-token-pkce` to the current user via NTFS ACLs.
-- **Install** (run from inside `auth-code-pkce\`):
+- **Install** (run from inside `3p-auth-code-pkce\`):
   ```powershell
   # Machine-wide (recommended for managed settings; requires elevated PowerShell for ProgramData):
   New-Item -ItemType Directory -Force C:\ProgramData\aigw-token-pkce | Out-Null

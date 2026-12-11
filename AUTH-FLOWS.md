@@ -9,6 +9,13 @@ same short-lived JWT access tokens and silent refresh tokens for the Prisma AIRS
 initial interactive sign-in happens, what they require from the OS and IdP, and how enterprise security teams evaluate
 them.
 
+> **3P Inference vs. Anthropic Enterprise Per-Seat:** Both [3p-device-flow/](3p-device-flow/) and
+> [3p-auth-code-pkce/](3p-auth-code-pkce/) plug into Claude Code's **`apiKeyHelper`**, which is for **3P inference /
+> gateway-managed provider credentials** (Bedrock, Vertex, Foundry, or a gateway-managed Anthropic API key). For
+> **Anthropic Enterprise per-seat (`claude login`) passthrough**, `apiKeyHelper` cannot be used because it overwrites
+> Anthropic's OAuth token—the IdP JWT must travel in `x-portkey-api-key` while `Authorization: Bearer` is preserved for
+> Anthropic (see [README.md](README.md#deployment-modes-3p-inference-vs-anthropic-enterprise-per-seat)).
+
 ---
 
 ## Side-by-Side Comparison
@@ -78,9 +85,9 @@ Device Authorization only when running in a headless/SSH session—provided IdP 
 
 ## Divergences Between the Reference Guide and This Repository (`aigw-token`)
 
-The [device-flow/README.md](device-flow/README.md) guide aligns with the
+The [3p-device-flow/README.md](3p-device-flow/README.md) guide aligns with the
 [Palo Alto Networks reference guide](https://live.paloaltonetworks.com/t5/community-blogs/how-to-configure-idira-microsoft-entra-id-okta-pingone-sign-in/ba-p/1432851)
-(and [auth-code-pkce/README.md](auth-code-pkce/README.md)) for **Strata Cloud Manager setup, JWT claims,
+(and [3p-auth-code-pkce/README.md](3p-auth-code-pkce/README.md)) for **Strata Cloud Manager setup, JWT claims,
 scopes, and JWKS URLs**, and diverges **only where required for the Device Authorization flow**:
 
 | Area | Reference Guide (Auth Code + PKCE) | This Repo (`aigw-token`, Device Flow) |

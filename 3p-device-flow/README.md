@@ -1,4 +1,11 @@
-# Device Authorization Flow (`aigw-token`, RFC 8628)
+# 3P Inference — Device Authorization Flow (`aigw-token`, RFC 8628)
+
+> **Supported Mode: 3P Inference / Gateway-Managed Credentials ONLY (`apiKeyHelper`)**
+> Use this directory when the Prisma AIRS AI Gateway holds your upstream provider credentials (**Amazon Bedrock**,
+> **Google Vertex AI**, **Azure AI Foundry**, or a gateway-managed Anthropic API key).
+> **This will NOT work for Anthropic Enterprise per-seat (`claude login`) passthrough:** `apiKeyHelper` replaces
+> Claude Code's native Anthropic OAuth token, causing downstream Anthropic to return `x-api-key missing or invalid`.
+> See **[../README.md](../README.md#deployment-modes-3p-inference-vs-anthropic-enterprise-per-seat)** for details.
 
 Zero-build credential helper scripts for **macOS, Linux (Bash)** and **Windows (native PowerShell 5.1 / 7+)** that sign
 developers in via the **OAuth 2.0 Device Authorization Grant (RFC 8628)** and renew short-lived JWTs silently for the
@@ -26,7 +33,7 @@ Prisma AIRS AI Gateway.
 **macOS / Linux:**
 ```bash
 git clone https://github.com/epartington/aigw-claude-code-oidc-jwt.git
-cd aigw-claude-code-oidc-jwt/device-flow
+cd aigw-claude-code-oidc-jwt/3p-device-flow
 for t in bash curl jq openssl; do command -v "$t" >/dev/null && echo "ok  $t" || echo "MISSING  $t"; done
 install -m 755 aigw-token /usr/local/bin/aigw-token      # or ~/.local/bin (sudo may be needed for /usr/local/bin)
 # then: copy settings.okta.example.json or settings.entra.example.json -> ~/.claude/settings.json,
@@ -36,7 +43,7 @@ install -m 755 aigw-token /usr/local/bin/aigw-token      # or ~/.local/bin (sudo
 **Windows (native PowerShell — no WSL or extra tools required):**
 ```powershell
 git clone https://github.com/epartington/aigw-claude-code-oidc-jwt.git
-cd aigw-claude-code-oidc-jwt\device-flow
+cd aigw-claude-code-oidc-jwt\3p-device-flow
 New-Item -ItemType Directory -Force C:\ProgramData\aigw-token | Out-Null
 Copy-Item aigw-token.ps1, aigw-token.cmd C:\ProgramData\aigw-token
 # then: copy settings.windows.okta.example.json or settings.windows.entra.example.json -> $env:USERPROFILE\.claude\settings.json,
@@ -219,7 +226,7 @@ Any OIDC IdP configured for `aigw-token` needs:
 > **Device Flow compatibility note:** `aigw-token` requires `$OIDC_ISSUER/.well-known/openid-configuration` to advertise
 > `device_authorization_endpoint`. Standard Idira custom OpenID Connect web apps are typically configured for
 > Authorization Code + PKCE and may not advertise a device authorization endpoint—check your app's discovery document
-> first. If `device_authorization_endpoint` is not present, use **[../auth-code-pkce/README.md](../auth-code-pkce/README.md)**.
+> first. If `device_authorization_endpoint` is not present, use **[../3p-auth-code-pkce/README.md](../3p-auth-code-pkce/README.md)**.
 
 1. **Create the OpenID Connect app:** **Identity Administration → Apps & Widgets → Web Apps → Add Web Apps → Custom →
    OpenID Connect → Add.** On **Settings**, enter an **Application ID** (e.g. `CLAUDE_CODE_AIGW`) and a **Name** →
@@ -260,7 +267,7 @@ Then complete **Step 3 (Point the AIRS AI Gateway at your IdP)** in **[../README
 | Claude Code | client | 2.1.246+ | 2.1.246+ |
 
 ```bash
-# Run from inside device-flow/
+# Run from inside 3p-device-flow/
 for t in bash curl jq openssl; do command -v "$t" >/dev/null && echo "ok  $t" || echo "MISSING  $t"; done
 bash -n aigw-token && bash -n tok && echo "syntax ok"
 
@@ -274,7 +281,7 @@ Don't put the scripts under `~/Documents`, `~/Desktop` or `~/Downloads` (macOS p
 - **Requirements:** Windows 10/11 built-in **Windows PowerShell 5.1** (or PowerShell 7+) and **Claude Code 2.1.246+**.
   No `curl`, `jq`, `openssl`, WSL, or Git Bash required—the script uses .NET built-ins directly and restricts the token
   cache directory (`%LOCALAPPDATA%\aigw-token` by default) to the current user via NTFS ACLs.
-- **Install** (run from inside `device-flow\`; keep `aigw-token.cmd` next to `aigw-token.ps1`, and `tok.cmd` / `tok.ps1`
+- **Install** (run from inside `3p-device-flow\`; keep `aigw-token.cmd` next to `aigw-token.ps1`, and `tok.cmd` / `tok.ps1`
   in the same folder if using Option B):
   ```powershell
   # Machine-wide (recommended for managed settings; requires elevated PowerShell for ProgramData):
@@ -410,7 +417,7 @@ tok status         # token claims + seconds to expiry (never the token itself)
 | `AADSTS50146` or `AADSTS501461` (Entra ID) | Set `"acceptMappedClaims": true` in the app manifest and ensure `OIDC_SCOPE` includes `api://<client-id>/completions.write` |
 | `User is not assigned to the client application` (Okta), `AADSTS50105` (Entra ID), or `access_denied` (Idira / PingOne) | Assign the user/group to the app, or check whether the browser approved under a different IdP session (use a private window, sign in as the assigned user, get a fresh code) |
 | `invalid_scope` (PingOne) | Ensure `completions.write` is added on the custom resource and allowed under the app's **Resources** |
-| `the IdP doesn't advertise device_authorization_endpoint` (e.g. Idira) | The IdP app does not expose RFC 8628 device authorization; use [../auth-code-pkce/README.md](../auth-code-pkce/README.md) |
+| `the IdP doesn't advertise device_authorization_endpoint` (e.g. Idira) | The IdP app does not expose RFC 8628 device authorization; use [../3p-auth-code-pkce/README.md](../3p-auth-code-pkce/README.md) |
 | Token renewal fails with `invalid_client` (Idira) | The Idira tenant refuses refresh requests without a client secret for this app; contact Idira support to allow public-client refresh |
 | `401 JWT verification failed: fetch failed` (Entra ID) | Replace `login.microsoftonline.com` with `login.windows.net` in the SCM JWKS URL, keeping `?appid=<client-id>` and keeping `OIDC_ISSUER` as `login.microsoftonline.com` |
 | `401` / invalid signature or `nonce` header in JWT (Entra ID) | Missing `api://<client-id>/completions.write` in `OIDC_SCOPE` (Entra issued a Microsoft Graph token), `requestedAccessTokenVersion` not set to `2` (v1 token with `sts.windows.net` issuer), or missing `?appid=<client-id>` on the JWKS URL |

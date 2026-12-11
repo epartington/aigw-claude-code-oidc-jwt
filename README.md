@@ -5,41 +5,50 @@ provider (IdP) instead of a static gateway key. Works with any OIDC IdP, with se
 Entra ID**, **PingOne**, and **Idira**, aligned with the
 [Palo Alto Networks Prisma AIRS AI Gateway OIDC JWT reference guide](https://live.paloaltonetworks.com/t5/community-blogs/how-to-configure-idira-microsoft-entra-id-okta-pingone-sign-in/ba-p/1432851).
 
-## Choose an Authentication Flow
+## Deployment Modes: 3P Inference vs. Anthropic Enterprise Per-Seat
 
-This repository is organized into two OAuth 2.0 public-client flows. See **[AUTH-FLOWS.md](AUTH-FLOWS.md)** for a full
+Before picking a folder, identify how Claude Code authenticates to your downstream model provider:
+
+| Mode | Downstream Model Provider | How Auth Works | Folder(s) | Status |
+|---|---|---|---|---|
+| **3P Inference (`apiKeyHelper`)** | **Gateway-managed credentials:** Amazon Bedrock, Google Vertex AI, Azure AI Foundry, or a gateway-managed Anthropic API key | Claude Code's `apiKeyHelper` puts the IdP JWT into `Authorization: Bearer` / `x-api-key`. The gateway validates the JWT and injects its own upstream provider credentials. **Does NOT work for Anthropic Enterprise per-seat (`claude login`) passthrough** (`apiKeyHelper` replaces Anthropic's OAuth token, causing Anthropic to return `x-api-key missing or invalid`). | [3p-device-flow/](3p-device-flow/)<br>[3p-auth-code-pkce/](3p-auth-code-pkce/) | **Ready** (macOS, Linux, Windows) |
+| **Anthropic Enterprise Per-Seat + 3P (Passthrough)** | **Anthropic Enterprise seats (`claude login`)** and/or 3P providers | Keeps `claude login` untouched in `Authorization: Bearer` (no `apiKeyHelper`) and sends the IdP JWT in a second header (`x-portkey-api-key`) via a local loopback proxy or hooks (see [thresh97/aigw-claude-code-native-login](https://github.com/thresh97/aigw-claude-code-native-login)). | *(Planned next)* | *Planned* |
+
+## Choose an OAuth 2.0 Flow (3P Inference)
+
+Both 3P inference directories use Claude Code's `apiKeyHelper`. See **[AUTH-FLOWS.md](AUTH-FLOWS.md)** for a full
 comparison of UX, OS dependencies, security posture (including Entra ID Conditional Access device-code blocks), and
 exact IdP setup divergences.
 
-| Flow | Directory | Status | Best for |
-|---|---|---|---|
-| **Device Authorization (RFC 8628)** | [device-flow/](device-flow/) | Ready (macOS, Linux, Windows) | Zero-build scripts (Bash + native PowerShell), SSH / remote VMs / devcontainers, fast PoCs where IdP permits device code flow. |
-| **Authorization Code + PKCE (localhost callback)** | [auth-code-pkce/](auth-code-pkce/) | Ready (macOS, Linux, Windows) | Enterprise desktop rollouts, tenants that block Device Code Flow via Conditional Access, one-click browser SSO, and Idira custom OIDC apps. |
+| Flow | Mode | Directory | Status | Best for |
+|---|---|---|---|---|
+| **Device Authorization (RFC 8628)** | 3P Inference (`apiKeyHelper`) | [3p-device-flow/](3p-device-flow/) | Ready (macOS, Linux, Windows) | Zero-build scripts (Bash + native PowerShell), SSH / remote VMs / devcontainers, fast PoCs where IdP permits device code flow. |
+| **Authorization Code + PKCE (localhost callback)** | 3P Inference (`apiKeyHelper`) | [3p-auth-code-pkce/](3p-auth-code-pkce/) | Ready (macOS, Linux, Windows) | Enterprise desktop rollouts, tenants that block Device Code Flow via Conditional Access, one-click browser SSO, and Idira custom OIDC apps. |
 
 ## Repository Layout
 
 ```text
 .
-├── README.md                 # High-level overview & shared Strata Cloud Manager gateway setup
-├── AUTH-FLOWS.md             # Comparison of Device Flow vs. Auth Code + PKCE & enterprise security guidance
-├── LICENSE                   # MIT (original aigw-token © thresh97; modifications & docs © David Spears)
-├── device-flow/              # RFC 8628 Device Authorization scripts (Bash & Windows PowerShell) + settings templates
+├── README.md                     # High-level overview, 3P vs. Enterprise mode guide & shared SCM gateway setup
+├── AUTH-FLOWS.md                 # Comparison of Device Flow vs. Auth Code + PKCE & enterprise security guidance
+├── LICENSE                       # MIT (original aigw-token © thresh97; modifications & docs © David Spears)
+├── 3p-device-flow/               # 3P Inference (apiKeyHelper) — RFC 8628 Device Authorization (Bash & PowerShell)
 │   ├── README.md
-│   ├── aigw-token            # macOS / Linux Bash helper
-│   ├── aigw-token.ps1/.cmd   # Native Windows PowerShell helper + .cmd shim
-│   ├── tok / tok.ps1/.cmd    # Optional wrappers for terminal login/status/logout
+│   ├── aigw-token                # macOS / Linux Bash helper
+│   ├── aigw-token.ps1/.cmd       # Native Windows PowerShell helper + .cmd shim
+│   ├── tok / tok.ps1/.cmd        # Optional wrappers for terminal login/status/logout
 │   └── settings*.example.json
-└── auth-code-pkce/           # Authorization Code + PKCE (127.0.0.1 callback) per PANW reference guide
+└── 3p-auth-code-pkce/            # 3P Inference (apiKeyHelper) — Auth Code + PKCE (127.0.0.1 callback)
     ├── README.md
-    ├── aigw-token-pkce       # macOS / Linux Python 3 helper (stdlib only)
+    ├── aigw-token-pkce           # macOS / Linux Python 3 helper (stdlib only)
     ├── aigw-token-pkce.ps1/.cmd  # Native Windows PowerShell helper + .cmd shim
-    ├── tok / tok.ps1/.cmd    # Optional wrappers for terminal login/status/logout
+    ├── tok / tok.ps1/.cmd        # Optional wrappers for terminal login/status/logout
     └── settings*.example.json
 ```
 
 ## Shared Prerequisites: Strata Cloud Manager & Gateway (admin, once)
 
-These gateway steps are identical for both flows. Complete them alongside your chosen flow's IdP setup:
+These gateway steps are identical across flows. Complete them alongside your chosen flow's IdP setup:
 
 ### 1. Collect values from Strata Cloud Manager
 - **Workspace slug & User API Key Configuration:**
@@ -55,8 +64,8 @@ These gateway steps are identical for both flows. Complete them alongside your c
 
 ### 2. Configure your IdP
 Follow the IdP setup steps in the folder for your chosen flow:
-- **[device-flow/README.md](device-flow/README.md)** — Device Authorization Grant (`aigw-token`)
-- **[auth-code-pkce/README.md](auth-code-pkce/README.md)** — Authorization Code + PKCE (`127.0.0.1` callback)
+- **[3p-device-flow/README.md](3p-device-flow/README.md)** — 3P Inference · Device Authorization Grant (`aigw-token`)
+- **[3p-auth-code-pkce/README.md](3p-auth-code-pkce/README.md)** — 3P Inference · Authorization Code + PKCE (`127.0.0.1` callback)
 
 ### 3. Point the AIRS AI Gateway at your IdP
 - **JWT Authentication:** **Strata Cloud Manager → AI Security → AI Gateway → Admin Settings → Authentication → JWT
@@ -73,6 +82,10 @@ Follow the IdP setup steps in the folder for your chosen flow:
   Configurations** so clients always use the workspace's **User API Key Configuration**.
 
 ## Next Steps
-- Need **SSH / remote VM / devcontainer** support or Bash-only tooling? Go to **[device-flow/README.md](device-flow/README.md)**.
-- Deploying to **desktop workstations** (especially Entra ID tenants blocking Device Code Flow, or Idira)? Go to
-  **[auth-code-pkce/README.md](auth-code-pkce/README.md)**.
+- **3P inference over SSH / remote VMs / devcontainers** (or Bash-only tooling): go to
+  **[3p-device-flow/README.md](3p-device-flow/README.md)**.
+- **3P inference on desktop workstations** (especially Entra ID tenants blocking Device Code Flow, or Idira): go to
+  **[3p-auth-code-pkce/README.md](3p-auth-code-pkce/README.md)**.
+- **Anthropic Enterprise per-seat (`claude login`) passthrough:** do not use the `3p-*` `apiKeyHelper` folders—use a
+  two-header (`Authorization` + `x-portkey-api-key`) setup (planned next in this repo; see
+  [thresh97/aigw-claude-code-native-login](https://github.com/thresh97/aigw-claude-code-native-login) for reference).
