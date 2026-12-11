@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Wrapper: starts aigw-proxy pointing at your AI Gateway and token helper.
+D="$(cd "$(dirname "$0")" && pwd)"
+export AIGW_UPSTREAM_URL="https://<gateway-host>"
+# Point to your configured tok wrapper (3p-auth-code-pkce/tok or 3p-device-flow/tok)
+export AIGW_TOKEN_HELPER="$D/../3p-auth-code-pkce/tok"
+export AIGW_PROXY_PORT="8787"
+export AIGW_JWT_HEADER="x-portkey-api-key"
+exec "$D/aigw-proxy" "$@"

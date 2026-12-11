@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Wrapper: runs aigw-hook with your token helper and settings path.
+# Usage: run-hook [precheck|stop-failure|sync]
+D="$(cd "$(dirname "$0")" && pwd)"
+export AIGW_TOKEN_HELPER="$D/../3p-auth-code-pkce/tok"
+export AIGW_CLAUDE_SETTINGS="$HOME/.claude/settings.json"
+export AIGW_JWT_HEADER="x-portkey-api-key"
+exec "$D/aigw-hook" "$@"

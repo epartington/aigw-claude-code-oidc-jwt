@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""aigw-hook: File/Hook mode JWT refresher for Claude Code Enterprise per-seat + AI Gateway.
+
+Keeps Claude Code's native `claude login` (Authorization: Bearer) untouched for Anthropic
+Enterprise passthrough while keeping a short-lived IdP JWT fresh in `settings.json`'s
+`env.ANTHROPIC_CUSTOM_HEADERS` (`x-portkey-api-key`) via Claude Code hooks—no local proxy needed.
+
+Zero external dependencies (Python 3 standard library only).
+
+Commands:
+  aigw-hook precheck       Claude Code UserPromptSubmit hook: renew expiring JWT (or block prompt if signed out)
+  aigw-hook stop-failure   Claude Code StopFailure hook: refresh JWT after a turn fails on gateway auth
+  aigw-hook sync           One-shot refresh of x-portkey-api-key in settings.json (for manual or scheduled runs)
+
+Environment variables:
+  AIGW_TOKEN_HELPER        path to token helper (e.g. ../3p-auth-code-pkce/tok or aigw-token-pkce) (required)
+  AIGW_CLAUDE_SETTINGS     path to Claude Code settings.json (default: ~/.claude/settings.json)
+  AIGW_JWT_HEADER          header name inside ANTHROPIC_CUSTOM_HEADERS (default: x-portkey-api-key)
+  AIGW_REFRESH_MARGIN      renew when fewer than N seconds remain on the JWT (default: 60)
+  AIGW_SETTINGS_SETTLE     seconds to wait after updating settings.json in precheck (default: 3)
+  AIGW_SENTINEL            value written when no valid JWT can be obtained (default: expired)
+"""
+
+import base64
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+TOKEN_HELPER = os.environ.get("AIGW_TOKEN_HELPER", "").strip()
+SETTINGS_PATH = Path(
+    os.path.expanduser(os.environ.get("AIGW_CLAUDE_SETTINGS", "~/.claude/settings.json").strip())
+)
+JWT_HEADER = os.environ.get("AIGW_JWT_HEADER", "x-portkey-api-key").strip() or "x-portkey-api-key"
+REFRESH_MARGIN = int(os.environ.get("AIGW_REFRESH_MARGIN", "60"))
+SETTLE_SECONDS = float(os.environ.get("AIGW_SETTINGS_SETTLE", "3"))
+SENTINEL = os.environ.get("AIGW_SENTINEL", "expired")
+
+
+def die(msg: str) -> None:
+    print(f"aigw-hook: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+if not TOKEN_HELPER:
+    die("set AIGW_TOKEN_HELPER (path to tok / aigw-token-pkce / aigw-token)")
+
+
+def jwt_exp(token: str) -> int:
+    try:
+        parts = token.split(".")
+        if len(parts) < 2:
+            return 0
+        payload = parts[1] + "=" * (-len(parts[1]) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload).decode("utf-8"))
+        return int(claims.get("exp") or 0)
+    except Exception:
+        return 0
+
+
+def read_settings() -> dict:
+    if not SETTINGS_PATH.exists():
+        return {}
+    try:
+        obj = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else {}
+    except Exception:
+        return {}
+
+
+def current_header_jwt(settings: dict) -> str:
+    env = settings.get("env")
+    if not isinstance(env, dict):
+        return ""
+    headers = str(env.get("ANTHROPIC_CUSTOM_HEADERS") or "")
+    prefix = f"{JWT_HEADER.lower()}:"
+    for line in headers.splitlines():
+        if line.strip().lower().startswith(prefix):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def write_header_value(value: str) -> bool:
+    """Update JWT_HEADER inside settings.json env.ANTHROPIC_CUSTOM_HEADERS. Return True if changed."""
+    settings = read_settings()
+    env = settings.get("env")
+    if not isinstance(env, dict):
+        env = {}
+        settings["env"] = env
+
+    existing = str(env.get("ANTHROPIC_CUSTOM_HEADERS") or "")
+    prefix = f"{JWT_HEADER.lower()}:"
+    other_lines = [
+        line for line in existing.splitlines() if line.strip() and not line.strip().lower().startswith(prefix)
+    ]
+    new_lines = [f"{JWT_HEADER}: {value}"] + other_lines
+    new_headers = "\n".join(new_lines)
+    if new_headers == existing:
+        return False
+
+    env["ANTHROPIC_CUSTOM_HEADERS"] = new_headers
+    SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SETTINGS_PATH.with_name(f"{SETTINGS_PATH.name}.aigw.tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, SETTINGS_PATH)
+    return True
+
+
+def fetch_jwt() -> tuple[str | None, str]:
+    cmd = shlex.split(TOKEN_HELPER)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=130)
+    except Exception as e:
+        return None, f"failed to run token helper: {e}"
+    token = proc.stdout.strip()
+    if proc.returncode != 0 or not token:
+        msg = proc.stderr.strip() or f"token helper exited with code {proc.returncode}"
+        return None, msg
+    return token, ""
+
+
+def block_prompt(reason: str) -> None:
+    # Claude Code UserPromptSubmit hook protocol: {"decision": "block", "reason": "..."}
+    print(json.dumps({"decision": "block", "reason": reason}))
+    sys.exit(0)
+
+
+def cmd_precheck() -> None:
+    settings = read_settings()
+    cur = current_header_jwt(settings)
+    now = int(time.time())
+    if cur and cur != SENTINEL and (jwt_exp(cur) - now) > REFRESH_MARGIN:
+        sys.exit(0)
+
+    token, err = fetch_jwt()
+    if not token:
+        write_header_value(SENTINEL)
+        block_prompt(
+            f"AI Gateway sign-in required ({err}). Run your token helper login (e.g. `tok login`) and resend your prompt."
+        )
+
+    changed = write_header_value(token)
+    if changed and SETTLE_SECONDS > 0:
+        time.sleep(SETTLE_SECONDS)
+    sys.exit(0)
+
+
+def cmd_stop_failure() -> None:
+    token, err = fetch_jwt()
+    if token:
+        write_header_value(token)
+        print(
+            json.dumps(
+                {
+                    "systemMessage": "AI Gateway JWT was refreshed in settings.json. Please retry your last prompt."
+                }
+            )
+        )
+    else:
+        write_header_value(SENTINEL)
+        print(
+            json.dumps(
+                {
+                    "systemMessage": f"AI Gateway JWT refresh failed ({err}). Run `tok login` and retry."
+                }
+            )
+        )
+    sys.exit(0)
+
+
+def cmd_sync() -> None:
+    token, err = fetch_jwt()
+    if not token:
+        write_header_value(SENTINEL)
+        die(err)
+    write_header_value(token)
+    print(f"Updated {JWT_HEADER} in {SETTINGS_PATH}", file=sys.stderr)
+
+
+def main() -> None:
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "sync"
+    if cmd == "precheck":
+        cmd_precheck()
+    elif cmd == "stop-failure":
+        cmd_stop_failure()
+    elif cmd == "sync":
+        cmd_sync()
+    else:
+        print("usage: aigw-hook [precheck|stop-failure|sync]", file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

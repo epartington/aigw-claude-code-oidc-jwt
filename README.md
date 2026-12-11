@@ -12,7 +12,8 @@ Before picking a folder, identify how Claude Code authenticates to your downstre
 | Mode | Downstream Model Provider | How Auth Works | Folder(s) | Status |
 |---|---|---|---|---|
 | **3P Inference (`apiKeyHelper`)** | **Gateway-managed credentials:** Amazon Bedrock, Google Vertex AI, Azure AI Foundry, or a gateway-managed Anthropic API key | Claude Code's `apiKeyHelper` puts the IdP JWT into `Authorization: Bearer` / `x-api-key`. The gateway validates the JWT and injects its own upstream provider credentials. **Does NOT work for Anthropic Enterprise per-seat (`claude login`) passthrough** (`apiKeyHelper` replaces Anthropic's OAuth token, causing Anthropic to return `x-api-key missing or invalid`). | [3p-device-flow/](3p-device-flow/)<br>[3p-auth-code-pkce/](3p-auth-code-pkce/) | **Ready** (macOS, Linux, Windows) |
-| **Anthropic Enterprise Per-Seat + 3P (Passthrough)** | **Anthropic Enterprise seats (`claude login`)** and/or 3P providers | Keeps `claude login` untouched in `Authorization: Bearer` (no `apiKeyHelper`) and sends the IdP JWT in a second header (`x-portkey-api-key`) via a local loopback proxy or hooks (see [thresh97/aigw-claude-code-native-login](https://github.com/thresh97/aigw-claude-code-native-login)). | *(Planned next)* | *Planned* |
+| **Anthropic Enterprise Per-Seat + 3P (Local Proxy)** | **Anthropic Enterprise seats (`claude login`)** and/or 3P providers | Keeps `claude login` untouched in `Authorization: Bearer` (no `apiKeyHelper`) and injects the IdP JWT into `x-portkey-api-key` in memory via a local loopback proxy with HTTP `498` fail-fast (inspired by [thresh97/aigw-claude-code-native-login](https://github.com/thresh97/aigw-claude-code-native-login)). | [enterprise-proxy/](enterprise-proxy/) | **Ready** (macOS, Linux, Windows) |
+| **Anthropic Enterprise Per-Seat + 3P (File / Hooks)** | **Anthropic Enterprise seats (`claude login`)** and/or 3P providers | Same two-header auth **without** a local proxy: Claude Code `UserPromptSubmit` & `StopFailure` hooks keep `x-portkey-api-key` fresh in `settings.json` and block prompts if signed out. | [enterprise-hooks/](enterprise-hooks/) | **Ready** (macOS, Linux, Windows) |
 
 ## Choose an OAuth 2.0 Flow (3P Inference)
 
@@ -38,11 +39,25 @@ exact IdP setup divergences.
 │   ├── aigw-token.ps1/.cmd       # Native Windows PowerShell helper + .cmd shim
 │   ├── tok / tok.ps1/.cmd        # Optional wrappers for terminal login/status/logout
 │   └── settings*.example.json
-└── 3p-auth-code-pkce/            # 3P Inference (apiKeyHelper) — Auth Code + PKCE (127.0.0.1 callback)
+├── 3p-auth-code-pkce/            # 3P Inference (apiKeyHelper) — Auth Code + PKCE (127.0.0.1 callback)
+│   ├── README.md
+│   ├── aigw-token-pkce           # macOS / Linux Python 3 helper (stdlib only)
+│   ├── aigw-token-pkce.ps1/.cmd  # Native Windows PowerShell helper + .cmd shim
+│   ├── tok / tok.ps1/.cmd        # Optional wrappers for terminal login/status/logout
+│   └── settings*.example.json
+├── enterprise-proxy/             # Anthropic Enterprise per-seat (claude login) + 3P — Local loopback proxy
+│   ├── README.md
+│   ├── aigw-proxy                # macOS / Linux Python 3 loopback proxy (stdlib only, SSE streaming)
+│   ├── aigw-proxy.ps1/.cmd       # Native Windows PowerShell loopback proxy (HttpListener, SSE streaming)
+│   ├── run-proxy / run-proxy.ps1/.cmd
+│   ├── passthrough-config.example.json
+│   └── settings.example.json
+└── enterprise-hooks/             # Anthropic Enterprise per-seat (claude login) + 3P — No-proxy File/Hook mode
     ├── README.md
-    ├── aigw-token-pkce           # macOS / Linux Python 3 helper (stdlib only)
-    ├── aigw-token-pkce.ps1/.cmd  # Native Windows PowerShell helper + .cmd shim
-    ├── tok / tok.ps1/.cmd        # Optional wrappers for terminal login/status/logout
+    ├── aigw-hook                 # macOS / Linux Python 3 hook script (precheck, stop-failure, sync)
+    ├── aigw-hook.ps1/.cmd        # Native Windows PowerShell hook script + .cmd shim
+    ├── run-hook / run-hook.ps1/.cmd
+    ├── passthrough-config.example.json
     └── settings*.example.json
 ```
 
@@ -86,6 +101,6 @@ Follow the IdP setup steps in the folder for your chosen flow:
   **[3p-device-flow/README.md](3p-device-flow/README.md)**.
 - **3P inference on desktop workstations** (especially Entra ID tenants blocking Device Code Flow, or Idira): go to
   **[3p-auth-code-pkce/README.md](3p-auth-code-pkce/README.md)**.
-- **Anthropic Enterprise per-seat (`claude login`) passthrough:** do not use the `3p-*` `apiKeyHelper` folders—use a
-  two-header (`Authorization` + `x-portkey-api-key`) setup (planned next in this repo; see
-  [thresh97/aigw-claude-code-native-login](https://github.com/thresh97/aigw-claude-code-native-login) for reference).
+- **Anthropic Enterprise per-seat (`claude login`) + 3P combined:**
+  - Local proxy (in-memory JWT, instant `498` fail-fast): **[enterprise-proxy/README.md](enterprise-proxy/README.md)**
+  - No-proxy script/hooks (`UserPromptSubmit` + `StopFailure`): **[enterprise-hooks/README.md](enterprise-hooks/README.md)**

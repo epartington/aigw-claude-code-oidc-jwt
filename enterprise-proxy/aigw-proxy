@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""aigw-proxy: local loopback proxy for Claude Code Enterprise per-seat + AI Gateway JWT auth.
+
+Keeps Claude Code's native `claude login` (Authorization: Bearer) untouched for Anthropic
+Enterprise passthrough while injecting a short-lived IdP JWT into `x-portkey-api-key`
+(via your existing aigw-token-pkce / aigw-token / tok helper). Also works for 3P inference.
+
+Zero external dependencies (Python 3 standard library only). Supports SSE streaming.
+
+Environment variables:
+  AIGW_UPSTREAM_URL     AI Gateway base URL, e.g. https://<gateway-host> (required)
+  AIGW_TOKEN_HELPER     path to token helper (e.g. ../3p-auth-code-pkce/tok or aigw-token-pkce) (required)
+  AIGW_PROXY_PORT       127.0.0.1 port to listen on (default: 8787)
+  AIGW_JWT_HEADER       header carrying the IdP JWT (default: x-portkey-api-key)
+  AIGW_REFRESH_MARGIN   refresh cached JWT when fewer than N seconds remain (default: 60)
+  AIGW_PROXY_SECRET     optional shared secret required in x-aigw-proxy-secret header
+  AIGW_UPSTREAM_TIMEOUT socket timeout in seconds for upstream requests (default: 300)
+"""
+
+import base64
+import hmac
+import http.client
+import http.server
+import json
+import os
+import shlex
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+
+UPSTREAM_URL = os.environ.get("AIGW_UPSTREAM_URL", "").strip().rstrip("/")
+TOKEN_HELPER = os.environ.get("AIGW_TOKEN_HELPER", "").strip()
+PROXY_PORT = int(os.environ.get("AIGW_PROXY_PORT", "8787"))
+JWT_HEADER = os.environ.get("AIGW_JWT_HEADER", "x-portkey-api-key").strip() or "x-portkey-api-key"
+REFRESH_MARGIN = int(os.environ.get("AIGW_REFRESH_MARGIN", "60"))
+PROXY_SECRET = os.environ.get("AIGW_PROXY_SECRET", "").strip()
+UPSTREAM_TIMEOUT = int(os.environ.get("AIGW_UPSTREAM_TIMEOUT", "300"))
+
+if not UPSTREAM_URL:
+    print("aigw-proxy: set AIGW_UPSTREAM_URL (e.g. https://<gateway-host>)", file=sys.stderr)
+    sys.exit(1)
+if not TOKEN_HELPER:
+    print("aigw-proxy: set AIGW_TOKEN_HELPER (path to tok / aigw-token-pkce / aigw-token)", file=sys.stderr)
+    sys.exit(1)
+
+UPSTREAM = urllib.parse.urlparse(UPSTREAM_URL)
+if UPSTREAM.scheme not in ("http", "https") or not UPSTREAM.hostname:
+    print(f"aigw-proxy: invalid AIGW_UPSTREAM_URL '{UPSTREAM_URL}'", file=sys.stderr)
+    sys.exit(1)
+
+HOP_BY_HOP = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+    "host",
+    "x-aigw-proxy-secret",
+}
+
+_token_lock = threading.Lock()
+_cached_jwt: str | None = None
+_cached_exp: int = 0
+
+
+def _jwt_exp(token: str) -> int:
+    try:
+        parts = token.split(".")
+        if len(parts) < 2:
+            return 0
+        payload = parts[1] + "=" * (-len(parts[1]) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload).decode("utf-8"))
+        return int(claims.get("exp") or 0)
+    except Exception:
+        return 0
+
+
+def get_jwt(force_refresh: bool = False) -> tuple[str | None, str]:
+    global _cached_jwt, _cached_exp
+    with _token_lock:
+        now = int(time.time())
+        if not force_refresh and _cached_jwt and (_cached_exp - now) > REFRESH_MARGIN:
+            return _cached_jwt, ""
+
+        cmd = shlex.split(TOKEN_HELPER)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=130)
+        except Exception as e:
+            return None, f"failed to run token helper: {e}"
+
+        token = proc.stdout.strip()
+        if proc.returncode != 0 or not token:
+            msg = proc.stderr.strip() or f"token helper exited with code {proc.returncode}"
+            _cached_jwt = None
+            _cached_exp = 0
+            return None, msg
+
+        exp = _jwt_exp(token) or (now + 300)
+        _cached_jwt = token
+        _cached_exp = exp
+        return token, ""
+
+
+def _is_gateway_jwt_error(status: int, body: bytes) -> bool:
+    if status != 401:
+        return False
+    text = body.decode("utf-8", errors="ignore").lower()
+    return any(
+        needle in text
+        for needle in (
+            "invalid api key",
+            "jwt",
+            "no matching key",
+            "portkey",
+            "error code: 03",
+        )
+    )
+
+
+def _open_upstream() -> http.client.HTTPConnection:
+    if UPSTREAM.scheme == "https":
+        ctx = ssl.create_default_context()
+        return http.client.HTTPSConnection(
+            UPSTREAM.hostname, UPSTREAM.port or 443, timeout=UPSTREAM_TIMEOUT, context=ctx
+        )
+    return http.client.HTTPConnection(UPSTREAM.hostname, UPSTREAM.port or 80, timeout=UPSTREAM_TIMEOUT)
+
+
+class ProxyHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def _send_498(self, message: str) -> None:
+        # HTTP 498 makes Claude Code fail fast in 1 attempt instead of entering its
+        # ~4-minute Anthropic OAuth refresh loop on a gateway 401.
+        payload = json.dumps(
+            {"type": "error", "error": {"type": "gateway_auth_error", "message": message}}
+        ).encode("utf-8")
+        self.send_response(498, "Gateway Token Required")
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _handle(self) -> None:
+        if PROXY_SECRET:
+            got = self.headers.get("x-aigw-proxy-secret", "")
+            if not hmac.compare_digest(got, PROXY_SECRET):
+                self._send_498("Invalid or missing x-aigw-proxy-secret header.")
+                return
+
+        length = int(self.headers.get("Content-Length") or 0)
+        req_body = self.rfile.read(length) if length > 0 else b""
+
+        jwt, err = get_jwt(force_refresh=False)
+        if not jwt:
+            self._send_498(f"AI Gateway JWT unavailable ({err}). Run your token helper login and retry.")
+            return
+
+        target_path = (UPSTREAM.path.rstrip("/") + self.path) if UPSTREAM.path else self.path
+
+        for attempt in range(2):
+            fwd_headers = {}
+            for k, v in self.headers.items():
+                lk = k.lower()
+                if lk in HOP_BY_HOP or lk == JWT_HEADER.lower():
+                    continue
+                fwd_headers[k] = v
+            fwd_headers[JWT_HEADER] = jwt
+            if req_body:
+                fwd_headers["Content-Length"] = str(len(req_body))
+
+            conn = _open_upstream()
+            try:
+                conn.request(self.command, target_path, body=req_body if req_body else None, headers=fwd_headers)
+                resp = conn.getresponse()
+
+                # On a 401, inspect small error bodies to distinguish gateway JWT refusal from Anthropic auth
+                if resp.status == 401:
+                    err_body = resp.read()
+                    if _is_gateway_jwt_error(resp.status, err_body):
+                        if attempt == 0:
+                            new_jwt, new_err = get_jwt(force_refresh=True)
+                            if new_jwt:
+                                jwt = new_jwt
+                                continue
+                            self._send_498(f"AI Gateway rejected JWT; refresh failed ({new_err}).")
+                            return
+                        self._send_498("AI Gateway rejected JWT after refresh. Run login and retry.")
+                        return
+                    # Non-gateway 401 (e.g. Anthropic seat OAuth): pass through untouched
+                    self.send_response(resp.status, resp.reason)
+                    for hk, hv in resp.getheaders():
+                        if hk.lower() not in HOP_BY_HOP and hk.lower() != "content-length":
+                            self.send_header(hk, hv)
+                    self.send_header("Content-Length", str(len(err_body)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(err_body)
+                    return
+
+                # Stream response (including SSE /v1/messages) chunk-by-chunk
+                is_chunked = "chunked" in (resp.getheader("Transfer-Encoding") or "").lower()
+                content_len = resp.getheader("Content-Length")
+
+                self.send_response(resp.status, resp.reason)
+                for hk, hv in resp.getheaders():
+                    if hk.lower() in HOP_BY_HOP:
+                        continue
+                    self.send_header(hk, hv)
+                if is_chunked or content_len is None:
+                    self.send_header("Transfer-Encoding", "chunked")
+                self.send_header("Connection", "close")
+                self.end_headers()
+
+                while True:
+                    chunk = resp.read(8192)
+                    if not chunk:
+                        break
+                    if is_chunked or content_len is None:
+                        self.wfile.write(f"{len(chunk):x}\r\n".encode("ascii"))
+                        self.wfile.write(chunk)
+                        self.wfile.write(b"\r\n")
+                    else:
+                        self.wfile.write(chunk)
+                    self.wfile.flush()
+
+                if is_chunked or content_len is None:
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
+                return
+            except Exception as e:
+                self._send_498(f"AI Gateway upstream error: {e}")
+                return
+            finally:
+                conn.close()
+
+    def do_GET(self) -> None:
+        self._handle()
+
+    def do_POST(self) -> None:
+        self._handle()
+
+    def do_PUT(self) -> None:
+        self._handle()
+
+    def do_DELETE(self) -> None:
+        self._handle()
+
+    def do_PATCH(self) -> None:
+        self._handle()
+
+    def do_OPTIONS(self) -> None:
+        self._handle()
+
+    def log_message(self, format: str, *args: object) -> None:
+        print(f"[aigw-proxy] {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}", file=sys.stderr)
+
+
+def main() -> None:
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", PROXY_PORT), ProxyHandler)
+    print(
+        f"aigw-proxy listening on http://127.0.0.1:{PROXY_PORT} -> {UPSTREAM_URL} (injecting {JWT_HEADER})",
+        file=sys.stderr,
+    )
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,28 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://<gateway-host>",
+    "ANTHROPIC_CUSTOM_HEADERS": "x-portkey-api-key: expired"
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"%LOCALAPPDATA%\\aigw-hook\\run-hook.cmd\" precheck"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"%LOCALAPPDATA%\\aigw-hook\\run-hook.cmd\" stop-failure"
+          }
+        ]
+      }
+    ]
+  }
+}

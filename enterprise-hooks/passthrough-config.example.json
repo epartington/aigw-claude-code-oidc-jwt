@@ -1,0 +1,8 @@
+{
+  "provider": "anthropic",
+  "api_key": "placeholder-overridden-by-forward-headers",
+  "forward_headers": [
+    "authorization",
+    "anthropic-beta"
+  ]
+}
