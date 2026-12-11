@@ -346,10 +346,29 @@ in the header of `aigw-token` and `aigw-token.ps1`.
 - **Windows:** Put `tok.ps1` and `tok.cmd` next to `aigw-token.ps1`, edit `tok.ps1` with your IdP values, and set
   `"apiKeyHelper": "C:\\ProgramData\\aigw-token\\tok.cmd"` (machine-wide) or
   `"apiKeyHelper": "\"%LOCALAPPDATA%\\aigw-token\\bin\\tok.cmd\""` (per-user).
-- Keep `ANTHROPIC_BASE_URL` (and `ANTHROPIC_MODEL` if used) in the settings `env`.
+- Keep `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` (and `ANTHROPIC_MODEL` if used) in the settings `env`.
 
 Either way: **don't set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`** (they override the helper; `ANTHROPIC_AUTH_TOKEN`
 also disables the re-run on 401/expiry).
+
+#### Token Cache TTL & Optional Proactive Refresh Margin
+`CLAUDE_CODE_API_KEY_HELPER_TTL_MS` is a **Claude Code** setting (not read by `aigw-token`) that controls how long
+Claude Code caches the JWT in memory before re-invoking `apiKeyHelper` (default `300000` ms / 5 min). Raising it avoids
+re-spawning the helper every 5 minutes—especially noticeable on Windows—while keeping it shorter than your IdP's access
+token lifetime:
+
+| IdP | Access token lifetime (this guide) | `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` | Optional `AIGW_REFRESH_MARGIN` |
+|---|---|---|---|
+| **Microsoft Entra ID** | 60–90 min | `3000000` (~50 min) | `600` (10 min) |
+| **PingOne** | 60 min (`3600` s) | `3000000` (~50 min) | `600` (10 min) |
+| **Okta** | 15 min *(or 5 min)* | `600000` (10 min) *(or `240000`)* | `300` (5 min) |
+| **Idira** | 15 min | `600000` (10 min) | `300` (5 min) |
+
+- **Optional `AIGW_REFRESH_MARGIN` pairing:** By default `aigw-token` refreshes when fewer than `60` seconds remain
+  (and Claude Code retries automatically if a 401 occurs at expiry). If you want the helper to **proactively refresh**
+  on the exact call triggered by `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` (avoiding any 401 retry), set `AIGW_REFRESH_MARGIN`
+  (in `tok` / `tok.ps1` or `settings.json` `env`) to the remaining buffer shown above (e.g. `600` s with `3000000` ms on
+  Entra ID/PingOne, or `300` s with `600000` ms on Okta/Idira).
 
 ## 3. Verify
 

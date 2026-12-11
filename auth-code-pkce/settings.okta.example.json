@@ -3,6 +3,7 @@
   "env": {
     "ANTHROPIC_BASE_URL": "https://<gateway-host>",
     "ANTHROPIC_MODEL": "<model-id>",
+    "CLAUDE_CODE_API_KEY_HELPER_TTL_MS": "600000",
     "OIDC_ISSUER": "https://<your-okta-domain>/oauth2/default",
     "OIDC_CLIENT_ID": "<okta-native-app-client-id>",
     "OIDC_SCOPE": "openid profile offline_access"

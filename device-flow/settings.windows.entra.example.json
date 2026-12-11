@@ -3,6 +3,7 @@
   "env": {
     "ANTHROPIC_BASE_URL": "https://<gateway-host>",
     "ANTHROPIC_MODEL": "<model-id>",
+    "CLAUDE_CODE_API_KEY_HELPER_TTL_MS": "3000000",
     "AIGW_AUTH_MODE": "device",
     "OIDC_ISSUER": "https://login.microsoftonline.com/<tenant-id>/v2.0",
     "OIDC_CLIENT_ID": "<entra-app-client-id>",
