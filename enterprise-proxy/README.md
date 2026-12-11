@@ -110,9 +110,13 @@ Copy [settings.example.json](settings.example.json) into `~/.claude/settings.jso
   catalog credentials upstream.
 - **Optional per-user loopback secret:** On shared machines, set `AIGW_PROXY_SECRET="<random-secret>"` on the proxy and
   add `"ANTHROPIC_CUSTOM_HEADERS": "x-aigw-proxy-secret: <random-secret>"` to Claude Code's `env`.
-- **Using 3P inference too:** If your workspace allows switching configs (inline configs not blocked), pass
-  `"ANTHROPIC_CUSTOM_HEADERS": "x-portkey-config: <3p-config-id>"`—the proxy still injects `x-portkey-api-key: <jwt>`
-  and the gateway routes to Bedrock/Vertex/Foundry using its own provider credentials.
+- **Selecting provider / config (`x-portkey-provider` / `x-portkey-config`):**
+  - If **Block Inline Configurations** is **ON** in Strata Cloud Manager, leave these unset—the gateway applies the
+    workspace's **User API Key Configuration** automatically.
+  - If **Block Inline Configurations** is **OFF**, `aigw-proxy` forwards any `ANTHROPIC_CUSTOM_HEADERS` untouched, e.g.:
+    - Enterprise passthrough: `"ANTHROPIC_CUSTOM_HEADERS": "x-portkey-provider: anthropic"`
+    - 3P catalog provider: `"ANTHROPIC_CUSTOM_HEADERS": "x-portkey-provider: @<provider_name>"` (or
+      `"x-portkey-config: <config-id>"`)
 
 ## 4. Verify
 

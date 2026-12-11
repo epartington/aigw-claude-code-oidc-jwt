@@ -104,6 +104,14 @@ If the gateway rejects a token mid-turn (e.g. key rotation or revocation), the *
   providers (Bedrock / Vertex / Foundry), add `"ANTHROPIC_API_KEY": "gateway-managed"` in `settings.json` `env` so
   Claude Code skips `/login`—the gateway still authenticates via `x-portkey-api-key` and injects its own provider
   catalog credentials upstream.
+- **Selecting provider / config (`x-portkey-provider` / `x-portkey-config`):**
+  - If **Block Inline Configurations** is **ON** in Strata Cloud Manager, leave these unset—the gateway applies the
+    workspace's **User API Key Configuration** automatically.
+  - If **Block Inline Configurations** is **OFF**, `aigw-hook` updates **only** the `x-portkey-api-key:` line in
+    `ANTHROPIC_CUSTOM_HEADERS` and preserves all other lines, e.g.:
+    - Enterprise passthrough: `"ANTHROPIC_CUSTOM_HEADERS": "x-portkey-api-key: expired\nx-portkey-provider: anthropic"`
+    - 3P catalog provider: `"ANTHROPIC_CUSTOM_HEADERS": "x-portkey-api-key: expired\nx-portkey-provider: @<provider_name>"`
+      (or `x-portkey-config: <config-id>`)
 
 ## 3. Verify
 
