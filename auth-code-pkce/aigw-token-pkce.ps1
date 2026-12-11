@@ -449,6 +449,9 @@ function Invoke-InteractiveLogin {
         } else {
           Send-HttpResponse $stream '200 OK' '<html><body><h3>Sign-in complete</h3><p>You can close this tab and return to Claude Code.</p></body></html>'
         }
+      } catch {
+        Write-Log "callback connection ignored: $($_.Exception.Message)"
+        continue
       } finally {
         $client.Close()
       }
