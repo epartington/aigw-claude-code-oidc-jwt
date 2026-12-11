@@ -390,7 +390,7 @@ function Invoke-InteractiveLogin {
     code_challenge        = $challenge
     code_challenge_method = 'S256'
   }
-  $authUrl = "$authEndpoint?$query"
+  $authUrl = "${authEndpoint}?$query"
 
   $callbackParams = $null
   try {
