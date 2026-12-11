@@ -4,10 +4,43 @@ Setup guide for the **OAuth 2.0 Authorization Code + PKCE with `127.0.0.1` loopb
 with the
 [Palo Alto Networks Prisma AIRS AI Gateway OIDC JWT reference guide](https://live.paloaltonetworks.com/t5/community-blogs/how-to-configure-idira-microsoft-entra-id-okta-pingone-sign-in/ba-p/1432851).
 
-> **Status:** IdP configuration guide is complete below; a cross-platform helper implementation for this folder is
-> planned next. If you need a ready-to-run helper today (Bash on macOS/Linux + native PowerShell on Windows), see
-> **[../device-flow/README.md](../device-flow/README.md)**. See **[../AUTH-FLOWS.md](../AUTH-FLOWS.md)** for a full
-> comparison of the two flows.
+> **New to this repo?** Read the top-level **[README.md](../README.md)** for shared Strata Cloud Manager / Gateway setup,
+> and **[AUTH-FLOWS.md](../AUTH-FLOWS.md)** for when to choose Authorization Code + PKCE vs. Device Authorization
+> (**[../device-flow/README.md](../device-flow/README.md)**).
+
+## Files
+
+| File | What it is |
+|---|---|
+| `aigw-token-pkce` | macOS/Linux helper script (Python 3 standard library only — zero external packages). |
+| `aigw-token-pkce.ps1` / `aigw-token-pkce.cmd` | Native Windows helper script (PowerShell 5.1 / 7+, .NET built-ins only, `TcpListener` on `127.0.0.1`) and `.cmd` shim for Claude Code's `apiKeyHelper`. |
+| `tok` / `tok.ps1` / `tok.cmd` | Optional wrappers (macOS/Linux and Windows): set IdP settings as environment variables, then run `aigw-token-pkce`. Handy for `tok login` / `tok status` / `tok logout` and project-level `.claude/settings.local.json`. |
+| `settings.example.json` | Generic macOS/Linux Claude Code settings template (Option A below). |
+| `settings.<idp>.example.json` | macOS/Linux settings templates for **Okta** (`okta`), **Microsoft Entra ID** (`entra`), **PingOne** (`pingone`), and **Idira** (`idira`). |
+| `settings.windows.example.json` | Generic Windows Claude Code settings template (with JSON-escaped `C:\\...\\aigw-token-pkce.cmd` path). |
+| `settings.windows.<idp>.example.json` | Windows settings templates for **Okta** (`okta`), **Microsoft Entra ID** (`entra`), **PingOne** (`pingone`), and **Idira** (`idira`). |
+
+## Quick start
+
+**macOS / Linux (Python 3 stdlib — no `pip`, `jq`, `curl`, or `openssl` required):**
+```bash
+git clone https://github.com/epartington/aigw-claude-code-oidc-jwt.git
+cd aigw-claude-code-oidc-jwt/auth-code-pkce
+python3 --version
+install -m 755 aigw-token-pkce /usr/local/bin/aigw-token-pkce   # or ~/.local/bin
+# then: copy settings.okta.example.json or settings.entra.example.json -> ~/.claude/settings.json,
+# fill in the <...> values, and run `claude` (browser opens automatically on first sign-in)
+```
+
+**Windows (native PowerShell — zero external dependencies):**
+```powershell
+git clone https://github.com/epartington/aigw-claude-code-oidc-jwt.git
+cd aigw-claude-code-oidc-jwt\auth-code-pkce
+New-Item -ItemType Directory -Force C:\ProgramData\aigw-token-pkce | Out-Null
+Copy-Item aigw-token-pkce.ps1, aigw-token-pkce.cmd C:\ProgramData\aigw-token-pkce
+# then: copy settings.windows.okta.example.json or settings.windows.entra.example.json -> $env:USERPROFILE\.claude\settings.json,
+# fill in the <...> values, and run `claude`
+```
 
 ## How it works
 
@@ -141,9 +174,108 @@ in tenants that block Device Code Flow via Conditional Access.
 Complete **Step 3** in **[../README.md](../README.md#3-point-the-airs-ai-gateway-at-your-idp)** (JWT Authentication JWKS
 URL + Block Inline Configurations).
 
-## 4. Credential Helper (Planned)
+## 4. Workstation Setup
 
-*A cross-platform Authorization Code + PKCE helper implementation (single binary with localhost callback + OS keychain
-support) will live in this directory.* Until then, see the
-[Palo Alto Networks reference guide](https://live.paloaltonetworks.com/t5/community-blogs/how-to-configure-idira-microsoft-entra-id-okta-pingone-sign-in/ba-p/1432851)
-or use the ready-to-run Device Authorization helper in **[../device-flow/](../device-flow/)**.
+### Install
+
+#### macOS / Linux
+- **Requirements:** `python3` (standard library only — no third-party packages, no `jq`, no `curl`) and **Claude Code
+  2.1.246+**.
+- **Install** (run from inside `auth-code-pkce/`):
+  ```bash
+  install -m 755 aigw-token-pkce /usr/local/bin/aigw-token-pkce   # or ~/.local/bin
+  install -m 755 tok /usr/local/bin/tok                           # optional wrapper (Option B)
+  ```
+  Don't put the scripts under `~/Documents`, `~/Desktop` or `~/Downloads` (macOS privacy controls can block them).
+
+#### Windows (native PowerShell)
+- **Requirements:** Windows 10/11 built-in **Windows PowerShell 5.1** (or PowerShell 7+) and **Claude Code 2.1.246+**.
+  Uses `System.Net.Sockets.TcpListener` on `127.0.0.1` (no admin rights or `netsh http` URL ACLs needed) and restricts
+  `%LOCALAPPDATA%\aigw-token-pkce` to the current user via NTFS ACLs.
+- **Install** (run from inside `auth-code-pkce\`):
+  ```powershell
+  # Machine-wide (recommended for managed settings; requires elevated PowerShell for ProgramData):
+  New-Item -ItemType Directory -Force C:\ProgramData\aigw-token-pkce | Out-Null
+  Copy-Item aigw-token-pkce.ps1, aigw-token-pkce.cmd C:\ProgramData\aigw-token-pkce
+  Copy-Item tok.ps1, tok.cmd C:\ProgramData\aigw-token-pkce       # optional wrapper (Option B)
+
+  # Or per-user (no admin required):
+  # $dest = "$env:LOCALAPPDATA\aigw-token-pkce\bin"
+  # New-Item -ItemType Directory -Force $dest | Out-Null
+  # Copy-Item aigw-token-pkce.ps1, aigw-token-pkce.cmd, tok.ps1, tok.cmd $dest
+  ```
+
+### Environment Variables
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `OIDC_ISSUER` | Authorization server issuer (`$OIDC_ISSUER/.well-known/openid-configuration`) | *(required)* |
+| `OIDC_CLIENT_ID` | Public OIDC app client ID | *(required)* |
+| `OIDC_SCOPE` | Scopes per IdP (see step 2 above) | `openid profile offline_access` |
+| `AIGW_CALLBACK_PORTS` | Comma-separated `127.0.0.1` ports to try in order | `8126,8127,8128` |
+| `AIGW_CALLBACK_PATH` | Callback path | `/callback` |
+| `AIGW_LOGIN_TIMEOUT` | Seconds to wait for the browser callback | `120` |
+| `AIGW_HTTP_TIMEOUT` | Seconds per IdP HTTP call | `15` |
+| `AIGW_REFRESH_MARGIN` | Renew when fewer than N seconds remain | `60` |
+| `AIGW_RETRY_WINDOW` | Re-run within N seconds of serving → force refresh | `5` |
+| `AIGW_TOKEN_CACHE` | Token cache directory | `~/.cache/aigw-token-pkce` / `%LOCALAPPDATA%\aigw-token-pkce` |
+| `AIGW_TOKEN_LOG` | Optional one-line-per-run log (never contains tokens) | *(unset)* |
+| `AIGW_NO_BROWSER` | `1` = print auth URL to stderr instead of auto-opening browser | `0` |
+
+### Configure Claude Code
+
+**Option A: settings only** (recommended for managed rollout). Start from the template for your OS and IdP:
+- **macOS / Linux** (`~/.claude/settings.json`): `settings.okta.example.json`, `settings.entra.example.json`,
+  `settings.pingone.example.json`, `settings.idira.example.json`, or `settings.example.json`.
+- **Windows** (`%USERPROFILE%\.claude\settings.json`): `settings.windows.<idp>.example.json` or
+  `settings.windows.example.json`. Choose the `apiKeyHelper` path matching your install location:
+  - **Machine-wide (`C:\ProgramData\aigw-token-pkce`):**
+    `"apiKeyHelper": "C:\\ProgramData\\aigw-token-pkce\\aigw-token-pkce.cmd"`
+  - **Per-user (`$env:LOCALAPPDATA\aigw-token-pkce\bin`, portable across users):**
+    `"apiKeyHelper": "\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\aigw-token-pkce.cmd\""`
+
+**Option B: wrapper** (recommended when testing in project-level `.claude/settings.local.json`).
+- **macOS / Linux:** Put `tok` next to `aigw-token-pkce`, edit its IdP values, and set `"apiKeyHelper": "/path/to/tok"`.
+- **Windows:** Put `tok.ps1` and `tok.cmd` next to `aigw-token-pkce.ps1`, edit `tok.ps1` with your IdP values, and set
+  `"apiKeyHelper": "C:\\ProgramData\\aigw-token-pkce\\tok.cmd"` (machine-wide) or
+  `"apiKeyHelper": "\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\tok.cmd\""` (per-user).
+- Keep `ANTHROPIC_BASE_URL` (and `ANTHROPIC_MODEL` if used) in the settings `env`.
+
+Either way: **don't set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`** (they override `apiKeyHelper`).
+
+## 5. Verify
+
+**macOS / Linux:**
+```bash
+tok login          # opens browser for PKCE sign-in, waits for 127.0.0.1 callback
+tok status         # token claims + seconds to expiry (never the token itself)
+```
+
+**Windows (PowerShell):**
+```powershell
+& "$env:LOCALAPPDATA\aigw-token-pkce\bin\tok.cmd" login    # or C:\ProgramData\aigw-token-pkce\tok.cmd
+& "$env:LOCALAPPDATA\aigw-token-pkce\bin\tok.cmd" status
+```
+
+- `status` shows `sub`, `email_id`, `scopes` (`completions.write`, or `scope` on PingOne), `portkey_workspace` (and
+  `portkey_oid` on SaaS), no `email` claim, `expires_in`, and `refresh_token: "cached"`.
+- **After changing IdP claims or manifest settings:** `status` is read-only. Run `logout` → `login` → `status` to mint
+  a fresh token with updated claims.
+- **Testing in isolation:** Use `CLAUDE_CONFIG_DIR` with a temporary directory containing your test `settings.json`
+  (`CLAUDE_CONFIG_DIR=/tmp/claude-aigw-test claude` on macOS/Linux; `$env:CLAUDE_CONFIG_DIR = 'C:\temp\claude-aigw-test'; claude` on Windows).
+- In **Strata Cloud Manager → AI Security → AI Gateway → Observability → Logs**, confirm requests show the user's email
+  (`email_id`) and `auth_type=JWT`.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `aigw-token-pkce: set OIDC_ISSUER` in Claude Code `/status` | `apiKeyHelper` ran without the `env` block (common with project-level `.claude/settings.local.json`). Use **Option B** (`tok` / `tok.cmd`), or place config in user `~/.claude/settings.json` / `CLAUDE_CONFIG_DIR` |
+| `AADSTS50011` (Entra ID) or `redirect_uri` mismatch (Okta / PingOne / Idira) | Confirm `http://127.0.0.1:8126/callback` (and `8127`, `8128`) or `http://127.0.0.1/callback` (Entra `publicClient.redirectUris`) is registered on the IdP app |
+| `AADSTS7000218` (client secret required, Entra ID) | Ensure `redirectUris` is under `"publicClient"` (not `"web"`) in the Entra app manifest |
+| `AADSTS50146` / `AADSTS501461` (Entra ID) | Set `"acceptMappedClaims": true` in the manifest and include `api://<client-id>/completions.write` in `OIDC_SCOPE` |
+| `AADSTS65001` or admin approval prompt (Entra ID) | Click **Grant admin consent** under **API permissions** |
+| `could not bind any callback port` | Ports `8126–8128` are in use; set `AIGW_CALLBACK_PORTS` to free ports (and register matching redirect URIs for Okta/PingOne/Idira) |
+| `401 JWT verification failed: fetch failed` (Entra ID) | Replace `login.microsoftonline.com` with `login.windows.net` in the SCM JWKS URL, keeping `?appid=<client-id>` and keeping `OIDC_ISSUER` as `login.microsoftonline.com` |
+| `401` or `403` from AI Gateway | Check `portkey_workspace`, `portkey_oid` (SaaS), `scopes` (`completions.write`), `requestedAccessTokenVersion: 2` (Entra), and SCM JWKS URL propagation (~1 min) |
+| `400` asking for `x-portkey-config` | Set **User API Key Configuration** on the workspace in SCM |

@@ -1,0 +1,431 @@
+#!/usr/bin/env python3
+"""aigw-token-pkce: print a short-lived IdP JWT for the Prisma AIRS AI Gateway.
+
+Uses OAuth 2.0 Authorization Code + PKCE (S256) with a temporary 127.0.0.1 callback.
+Zero external dependencies (Python 3 standard library only).
+
+Commands:
+  aigw-token-pkce [token]   print an access token on stdout (cached, refreshed, or browser sign-in)
+  aigw-token-pkce login     run interactive browser sign-in if not already cached/refreshable
+  aigw-token-pkce logout    revoke refresh token at IdP (if advertised) and delete local cache
+  aigw-token-pkce status    show cached token claims and expiry (never prints the token itself)
+
+Environment variables:
+  OIDC_ISSUER               issuer URL; endpoints come from $OIDC_ISSUER/.well-known/openid-configuration
+  OIDC_CLIENT_ID            public OIDC application client ID
+  OIDC_SCOPE                scopes to request (default: "openid profile offline_access")
+  AIGW_CALLBACK_PORTS       comma-separated loopback ports to try (default: "8126,8127,8128")
+  AIGW_CALLBACK_PATH        callback path (default: "/callback")
+  AIGW_LOGIN_TIMEOUT        seconds to wait for browser sign-in (default: 120)
+  AIGW_HTTP_TIMEOUT         seconds per IdP HTTP request (default: 15)
+  AIGW_REFRESH_MARGIN       renew when fewer than this many seconds remain (default: 60)
+  AIGW_RETRY_WINDOW         re-run within this many seconds of serving -> force refresh (default: 5)
+  AIGW_TOKEN_CACHE          cache dir (default: ${XDG_CACHE_HOME:-~/.cache}/aigw-token-pkce)
+  AIGW_TOKEN_LOG            optional one-line-per-run log file (never logs tokens)
+  AIGW_NO_BROWSER           1 = print URL to stderr instead of auto-opening browser
+"""
+
+import base64
+import hashlib
+import hmac
+import html
+import http.server
+import json
+import os
+import secrets
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+from datetime import datetime, timezone
+from pathlib import Path
+
+# --- Configuration ---
+LOG_FILE = os.environ.get("AIGW_TOKEN_LOG", "")
+ISSUER = os.environ.get("OIDC_ISSUER", "").strip()
+CLIENT_ID = os.environ.get("OIDC_CLIENT_ID", "").strip()
+SCOPE = os.environ.get("OIDC_SCOPE", "openid profile offline_access").strip()
+CALLBACK_PORTS = [
+    int(p.strip())
+    for p in os.environ.get("AIGW_CALLBACK_PORTS", "8126,8127,8128").split(",")
+    if p.strip()
+]
+CALLBACK_PATH = os.environ.get("AIGW_CALLBACK_PATH", "/callback").strip() or "/callback"
+LOGIN_TIMEOUT = int(os.environ.get("AIGW_LOGIN_TIMEOUT", "120"))
+HTTP_TIMEOUT = int(os.environ.get("AIGW_HTTP_TIMEOUT", "15"))
+MARGIN = int(os.environ.get("AIGW_REFRESH_MARGIN", "60"))
+RETRY_WINDOW = int(os.environ.get("AIGW_RETRY_WINDOW", "5"))
+NO_BROWSER = os.environ.get("AIGW_NO_BROWSER", "0") == "1"
+
+default_cache = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "aigw-token-pkce"
+CACHE_DIR = Path(os.environ.get("AIGW_TOKEN_CACHE") or default_cache)
+
+
+def log(msg: str) -> None:
+    if not LOG_FILE:
+        return
+    try:
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(f"{ts} pkce {msg}\n")
+    except OSError:
+        pass
+
+
+def die(msg: str) -> None:
+    print(f"aigw-token-pkce: {msg}", file=sys.stderr)
+    log(f"error: {msg}")
+    sys.exit(1)
+
+
+if not ISSUER:
+    die("set OIDC_ISSUER")
+if not CLIENT_ID:
+    die("set OIDC_CLIENT_ID")
+
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    os.chmod(CACHE_DIR, 0o700)
+except OSError:
+    pass
+
+KEY = hashlib.sha256(f"{ISSUER}|{CLIENT_ID}|pkce".encode("utf-8")).hexdigest()[:16]
+TOKENS_FILE = CACHE_DIR / f"{KEY}.json"
+SERVED_FILE = CACHE_DIR / f"{KEY}.served"
+DISCOVERY_FILE = CACHE_DIR / f"{KEY}.discovery.json"
+
+
+def atomic_write(path: Path, text: str) -> None:
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    os.replace(tmp, path)
+
+
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def jwt_claims(token: str) -> dict:
+    parts = token.split(".")
+    if len(parts) < 2:
+        return {}
+    payload = parts[1] + "=" * (-len(parts[1]) % 4)
+    return json.loads(base64.urlsafe_b64decode(payload).decode("utf-8"))
+
+
+def http_request(method: str, url: str, form: dict | None = None) -> tuple[int, str, bool]:
+    """Return (status_code, body, network_error)."""
+    data = urllib.parse.urlencode({k: v for k, v in form.items() if v}).encode("utf-8") if form else None
+    headers = {"User-Agent": "aigw-token-pkce"}
+    if data is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+            return resp.status, resp.read().decode("utf-8", errors="replace"), False
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace") if e.fp else ""
+        return e.code, body, False
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return 0, "", True
+
+
+def parse_json(text: str) -> dict | None:
+    try:
+        obj = json.loads(text)
+        return obj if isinstance(obj, dict) else None
+    except ValueError:
+        return None
+
+
+def discover(field: str, optional: bool = False) -> str | None:
+    now = int(time.time())
+    needs_fetch = not DISCOVERY_FILE.exists() or DISCOVERY_FILE.stat().st_size == 0
+    if not needs_fetch and (now - int(DISCOVERY_FILE.stat().st_mtime)) > 86400:
+        needs_fetch = True
+    if needs_fetch:
+        url = f"{ISSUER.rstrip('/')}/.well-known/openid-configuration"
+        status, body, net_err = http_request("GET", url)
+        if net_err or not (200 <= status < 300):
+            if optional:
+                return None
+            die(f"can't read the discovery document of {ISSUER}")
+        atomic_write(DISCOVERY_FILE, body)
+    doc = parse_json(DISCOVERY_FILE.read_text(encoding="utf-8")) or {}
+    val = doc.get(field)
+    if not val:
+        if optional:
+            return None
+        die(f"the IdP doesn't advertise {field}")
+    return str(val)
+
+
+def read_cache() -> dict | None:
+    if not TOKENS_FILE.exists():
+        return None
+    return parse_json(TOKENS_FILE.read_text(encoding="utf-8"))
+
+
+def save_tokens(resp: dict | None) -> str | None:
+    if not resp or not resp.get("access_token"):
+        return None
+    at = str(resp["access_token"])
+    now = int(time.time())
+    try:
+        exp = int(jwt_claims(at).get("exp") or 0)
+    except Exception:
+        exp = 0
+    if not exp:
+        exp = now + int(resp.get("expires_in") or 300)
+    existing = read_cache() or {}
+    rt = resp.get("refresh_token") or existing.get("refresh_token") or None
+    atomic_write(TOKENS_FILE, json.dumps({"access_token": at, "refresh_token": rt, "exp": exp}))
+    return at
+
+
+def cached_token() -> str | None:
+    tok = read_cache()
+    if not tok:
+        return None
+    if int(tok.get("exp") or 0) - int(time.time()) <= MARGIN:
+        return None
+    return tok.get("access_token")
+
+
+def refresh_token() -> str | None:
+    tok = read_cache()
+    rt = (tok or {}).get("refresh_token")
+    if not rt:
+        return None
+    endpoint = discover("token_endpoint")
+    _, body, net_err = http_request(
+        "POST",
+        endpoint,
+        {"client_id": CLIENT_ID, "grant_type": "refresh_token", "refresh_token": rt},
+    )
+    obj = parse_json(body)
+    if net_err or obj is None:
+        die("identity provider not reachable (timeout or network error); will retry")
+    at = save_tokens(obj)
+    if at:
+        log("refreshed")
+        return at
+    log(f"refresh rejected: {obj.get('error') or body}")
+    return None
+
+
+def bind_callback_server() -> tuple[http.server.HTTPServer, str]:
+    last_err = None
+    for port in CALLBACK_PORTS:
+        try:
+            srv = http.server.HTTPServer(("127.0.0.1", port), _CallbackHandler)
+            return srv, f"http://127.0.0.1:{port}{CALLBACK_PATH}"
+        except OSError as e:
+            last_err = e
+    die(f"could not bind any callback port in {CALLBACK_PORTS}: {last_err}")
+
+
+class _CallbackHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path != CALLBACK_PATH:
+            self.send_response(404)
+            self.end_headers()
+            return
+        params = urllib.parse.parse_qs(parsed.query)
+        self.server.callback_params = {k: v[0] for k, v in params.items() if v}  # type: ignore[attr-defined]
+        err = self.server.callback_params.get("error")  # type: ignore[attr-defined]
+        if err:
+            desc = self.server.callback_params.get("error_description") or err  # type: ignore[attr-defined]
+            page = f"<html><body><h3>Sign-in failed</h3><p>{html.escape(desc)}</p></body></html>"
+            self.send_response(400)
+        else:
+            page = "<html><body><h3>Sign-in complete</h3><p>You can close this tab and return to Claude Code.</p></body></html>"
+            self.send_response(200)
+        body = page.encode("utf-8")
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+def interactive_login() -> str:
+    auth_endpoint = discover("authorization_endpoint")
+    token_endpoint = discover("token_endpoint")
+
+    verifier = b64url(secrets.token_bytes(32))
+    challenge = b64url(hashlib.sha256(verifier.encode("ascii")).digest())
+    state = b64url(secrets.token_bytes(24))
+
+    srv, redirect_uri = bind_callback_server()
+    srv.callback_params = None  # type: ignore[attr-defined]
+
+    query = urllib.parse.urlencode(
+        {
+            "response_type": "code",
+            "client_id": CLIENT_ID,
+            "redirect_uri": redirect_uri,
+            "scope": SCOPE,
+            "state": state,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        }
+    )
+    auth_url = f"{auth_endpoint}?{query}"
+
+    try:
+        opened = False if NO_BROWSER else webbrowser.open(auth_url)
+        if opened:
+            print("Sign in to the AI Gateway in your browser...", file=sys.stderr)
+        else:
+            print(f"Sign in to the AI Gateway: open {auth_url}", file=sys.stderr)
+        log("pkce login started")
+
+        deadline = time.time() + LOGIN_TIMEOUT
+        while srv.callback_params is None:  # type: ignore[attr-defined]
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                die("sign-in timed out waiting for browser callback")
+            srv.timeout = min(1.0, remaining)
+            srv.handle_request()
+    finally:
+        srv.server_close()
+
+    params = srv.callback_params  # type: ignore[attr-defined]
+    if params.get("error"):
+        desc = params.get("error_description") or params["error"]
+        die(f"sign-in failed: {desc}")
+    if not hmac.compare_digest(params.get("state", ""), state):
+        die("OAuth state mismatch; aborting sign-in")
+    code = params.get("code")
+    if not code:
+        die("callback did not include an authorization code")
+
+    _, body, net_err = http_request(
+        "POST",
+        token_endpoint,
+        {
+            "grant_type": "authorization_code",
+            "client_id": CLIENT_ID,
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "code_verifier": verifier,
+        },
+    )
+    obj = parse_json(body)
+    if net_err or obj is None:
+        die("token exchange failed: identity provider not reachable")
+    at = save_tokens(obj)
+    if not at:
+        err = obj.get("error_description") or obj.get("error") or body
+        die(f"token exchange failed: {err}")
+    log("pkce login completed")
+    return at
+
+
+def cmd_token() -> None:
+    if SERVED_FILE.exists() and TOKENS_FILE.exists():
+        elapsed = int(time.time()) - int(SERVED_FILE.stat().st_mtime)
+        if elapsed < RETRY_WINDOW:
+            log(f"re-run {elapsed}s after handing out a token: assuming it was rejected")
+            tok = read_cache()
+            if tok:
+                tok["exp"] = 0
+                atomic_write(TOKENS_FILE, json.dumps(tok))
+
+    at = cached_token()
+    if at:
+        log("cached")
+    else:
+        at = refresh_token() or interactive_login()
+
+    atomic_write(SERVED_FILE, "")
+    sys.stdout.write(at)
+
+
+def cmd_login() -> None:
+    if cached_token() or refresh_token():
+        print("Already signed in.", file=sys.stderr)
+        return
+    interactive_login()
+    print("Signed in.", file=sys.stderr)
+
+
+def cmd_logout() -> None:
+    tok = read_cache()
+    rt = (tok or {}).get("refresh_token")
+    if rt:
+        endpoint = discover("revocation_endpoint", optional=True)
+        if endpoint:
+            status, _, net_err = http_request(
+                "POST",
+                endpoint,
+                {"client_id": CLIENT_ID, "token": rt, "token_type_hint": "refresh_token"},
+            )
+            if not net_err and 200 <= status < 300:
+                print("Revoked the refresh token.", file=sys.stderr)
+    for p in (TOKENS_FILE, SERVED_FILE):
+        try:
+            p.unlink()
+        except FileNotFoundError:
+            pass
+    log("logged out")
+    print("Deleted the local token cache.", file=sys.stderr)
+
+
+def cmd_status() -> None:
+    tok = read_cache()
+    if not tok:
+        print("No cached token.")
+        return
+    claims = jwt_claims(tok.get("access_token", ""))
+    exp = claims.get("exp")
+    expires_in = (int(exp) - int(time.time())) if exp is not None else None
+    out = {
+        "iss": claims.get("iss"),
+        "sub": claims.get("sub"),
+        "email_id": claims.get("email_id"),
+        "email": claims.get("email"),
+        "scopes": claims.get("scopes"),
+        "scope": claims.get("scope"),
+        "scp": claims.get("scp"),
+        "portkey_oid": claims.get("portkey_oid"),
+        "portkey_workspace": claims.get("portkey_workspace"),
+        "defaults": claims.get("defaults"),
+        "expires_in": expires_in,
+    }
+    print(json.dumps(out, indent=2))
+    print(json.dumps({"refresh_token": "cached" if tok.get("refresh_token") else "none"}, indent=2))
+
+
+def main() -> None:
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "token"
+    if cmd == "token":
+        cmd_token()
+    elif cmd == "login":
+        cmd_login()
+    elif cmd == "logout":
+        cmd_logout()
+    elif cmd == "status":
+        cmd_status()
+    else:
+        print("usage: aigw-token-pkce [token|login|logout|status]", file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

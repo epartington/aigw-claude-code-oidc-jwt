@@ -14,7 +14,7 @@ exact IdP setup divergences.
 | Flow | Directory | Status | Best for |
 |---|---|---|---|
 | **Device Authorization (RFC 8628)** | [device-flow/](device-flow/) | Ready (macOS, Linux, Windows) | Zero-build scripts (Bash + native PowerShell), SSH / remote VMs / devcontainers, fast PoCs where IdP permits device code flow. |
-| **Authorization Code + PKCE (localhost callback)** | [auth-code-pkce/](auth-code-pkce/) | IdP guide ready *(helper implementation planned)* | Enterprise desktop rollouts, tenants that block Device Code Flow via Conditional Access, one-click browser SSO, and Idira custom OIDC apps. |
+| **Authorization Code + PKCE (localhost callback)** | [auth-code-pkce/](auth-code-pkce/) | Ready (macOS, Linux, Windows) | Enterprise desktop rollouts, tenants that block Device Code Flow via Conditional Access, one-click browser SSO, and Idira custom OIDC apps. |
 
 ## Repository Layout
 
@@ -30,7 +30,11 @@ exact IdP setup divergences.
 │   ├── tok / tok.ps1/.cmd    # Optional wrappers for terminal login/status/logout
 │   └── settings*.example.json
 └── auth-code-pkce/           # Authorization Code + PKCE (127.0.0.1 callback) per PANW reference guide
-    └── README.md
+    ├── README.md
+    ├── aigw-token-pkce       # macOS / Linux Python 3 helper (stdlib only)
+    ├── aigw-token-pkce.ps1/.cmd  # Native Windows PowerShell helper + .cmd shim
+    ├── tok / tok.ps1/.cmd    # Optional wrappers for terminal login/status/logout
+    └── settings*.example.json
 ```
 
 ## Shared Prerequisites: Strata Cloud Manager & Gateway (admin, once)
@@ -69,6 +73,6 @@ Follow the IdP setup steps in the folder for your chosen flow:
   Configurations** so clients always use the workspace's **User API Key Configuration**.
 
 ## Next Steps
-- Ready to deploy now with zero-build scripts on macOS, Linux, or Windows? Go to **[device-flow/README.md](device-flow/README.md)**.
-- Planning a compiled browser-callback helper or running in an Entra ID tenant that blocks Device Code Flow? Read
-  **[AUTH-FLOWS.md](AUTH-FLOWS.md)** and **[auth-code-pkce/README.md](auth-code-pkce/README.md)**.
+- Need **SSH / remote VM / devcontainer** support or Bash-only tooling? Go to **[device-flow/README.md](device-flow/README.md)**.
+- Deploying to **desktop workstations** (especially Entra ID tenants blocking Device Code Flow, or Idira)? Go to
+  **[auth-code-pkce/README.md](auth-code-pkce/README.md)**.
