@@ -340,20 +340,22 @@ function Invoke-Refresh {
   return $null
 }
 
-function Send-HttpResponse($Stream, [string]$StatusLine, [string]$HtmlBody) {
+function Send-HttpResponse($Response, [int]$StatusCode, [string]$HtmlBody) {
   $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($HtmlBody)
-  $header = "HTTP/1.1 $StatusLine`r`nContent-Type: text/html; charset=utf-8`r`nContent-Length: $($bodyBytes.Length)`r`nConnection: close`r`n`r`n"
-  $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($header)
-  $Stream.Write($headerBytes, 0, $headerBytes.Length)
-  $Stream.Write($bodyBytes, 0, $bodyBytes.Length)
-  $Stream.Flush()
+  $Response.StatusCode = $StatusCode
+  $Response.ContentType = 'text/html; charset=utf-8'
+  $Response.ContentLength64 = $bodyBytes.Length
+  $Response.OutputStream.Write($bodyBytes, 0, $bodyBytes.Length)
+  $Response.OutputStream.Close()
+  $Response.Close()
 }
 
 function Start-LoopbackListener {
   $lastErr = ''
   foreach ($port in $script:CallbackPorts) {
+    $listener = New-Object System.Net.HttpListener
     try {
-      $listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, $port)
+      $listener.Prefixes.Add("http://127.0.0.1:${port}/")
       $listener.Start()
       return [pscustomobject]@{
         Listener    = $listener
@@ -361,6 +363,7 @@ function Start-LoopbackListener {
       }
     } catch {
       $lastErr = $_.Exception.Message
+      try { $listener.Close() } catch { }
     }
   }
   Fail "could not bind any callback port in $($script:CallbackPorts -join ','): $lastErr"
@@ -408,56 +411,35 @@ function Invoke-InteractiveLogin {
 
     $deadline = (Get-UnixNow) + $script:LoginTimeout
     while ($null -eq $callbackParams) {
-      if ((Get-UnixNow) -ge $deadline) {
-        Fail 'sign-in timed out waiting for browser callback'
-      }
-      if (-not $listener.Pending()) {
-        Start-Sleep -Milliseconds 100
-        continue
-      }
-      $client = $listener.AcceptTcpClient()
-      try {
-        $client.ReceiveTimeout = 5000
-        $stream = $client.GetStream()
-        $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::ASCII, $false, 1024, $true)
-        $reqLine = $reader.ReadLine()
-        # Drain remaining request headers
-        while ($true) {
-          $line = $reader.ReadLine()
-          if ([string]::IsNullOrEmpty($line)) { break }
+      $async = $listener.BeginGetContext($null, $null)
+      while (-not $async.AsyncWaitHandle.WaitOne(200)) {
+        if ((Get-UnixNow) -ge $deadline) {
+          Fail 'sign-in timed out waiting for browser callback'
         }
-        $reader.Dispose()
-
-        if ([string]::IsNullOrWhiteSpace($reqLine)) { continue }
-        $tokens = $reqLine.Split(' ')
-        if ($tokens.Length -lt 2) { continue }
-
-        $target = $tokens[1]
-        $qIdx = $target.IndexOf('?')
-        $reqPath = if ($qIdx -ge 0) { $target.Substring(0, $qIdx) } else { $target }
-        $reqQuery = if ($qIdx -ge 0) { $target.Substring($qIdx) } else { '' }
-
+      }
+      $ctx = $listener.EndGetContext($async)
+      try {
+        $reqPath = $ctx.Request.Url.AbsolutePath
         if ($reqPath -ne $script:CallbackPath) {
-          Send-HttpResponse $stream '404 Not Found' '<html><body>Not found</body></html>'
+          Send-HttpResponse $ctx.Response 404 '<html><body>Not found</body></html>'
           continue
         }
 
-        $callbackParams = ConvertFrom-QueryString $reqQuery
+        $callbackParams = ConvertFrom-QueryString $ctx.Request.Url.Query
         if ($callbackParams.ContainsKey('error')) {
           $desc = if ($callbackParams.ContainsKey('error_description')) { $callbackParams['error_description'] } else { $callbackParams['error'] }
-          Send-HttpResponse $stream '400 Bad Request' "<html><body><h3>Sign-in failed</h3><p>$(Escape-Html $desc)</p></body></html>"
+          Send-HttpResponse $ctx.Response 400 "<html><body><h3>Sign-in failed</h3><p>$(Escape-Html $desc)</p></body></html>"
         } else {
-          Send-HttpResponse $stream '200 OK' '<html><body><h3>Sign-in complete</h3><p>You can close this tab and return to Claude Code.</p></body></html>'
+          Send-HttpResponse $ctx.Response 200 '<html><body><h3>Sign-in complete</h3><p>You can close this tab and return to Claude Code.</p></body></html>'
         }
       } catch {
         Write-Log "callback connection ignored: $($_.Exception.Message)"
         continue
-      } finally {
-        $client.Close()
       }
     }
   } finally {
-    $listener.Stop()
+    try { $listener.Stop() } catch { }
+    try { $listener.Close() } catch { }
   }
 
   if ($callbackParams.ContainsKey('error')) {

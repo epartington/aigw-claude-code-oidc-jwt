@@ -13,7 +13,7 @@ with the
 | File | What it is |
 |---|---|
 | `aigw-token-pkce` | macOS/Linux helper script (Python 3 standard library only — zero external packages). |
-| `aigw-token-pkce.ps1` / `aigw-token-pkce.cmd` | Native Windows helper script (PowerShell 5.1 / 7+, .NET built-ins only, `TcpListener` on `127.0.0.1`) and `.cmd` shim for Claude Code's `apiKeyHelper`. |
+| `aigw-token-pkce.ps1` / `aigw-token-pkce.cmd` | Native Windows helper script (PowerShell 5.1 / 7+, .NET built-ins only, `HttpListener` on `127.0.0.1`) and `.cmd` shim for Claude Code's `apiKeyHelper`. |
 | `tok` / `tok.ps1` / `tok.cmd` | Optional wrappers (macOS/Linux and Windows): set IdP settings as environment variables, then run `aigw-token-pkce`. Handy for `tok login` / `tok status` / `tok logout` and project-level `.claude/settings.local.json`. |
 | `settings.example.json` | Generic macOS/Linux Claude Code settings template (Option A below). |
 | `settings.<idp>.example.json` | macOS/Linux settings templates for **Okta** (`okta`), **Microsoft Entra ID** (`entra`), **PingOne** (`pingone`), and **Idira** (`idira`). |
@@ -190,8 +190,8 @@ URL + Block Inline Configurations).
 
 #### Windows (native PowerShell)
 - **Requirements:** Windows 10/11 built-in **Windows PowerShell 5.1** (or PowerShell 7+) and **Claude Code 2.1.246+**.
-  Uses `System.Net.Sockets.TcpListener` on `127.0.0.1` (no admin rights or `netsh http` URL ACLs needed) and restricts
-  `%LOCALAPPDATA%\aigw-token-pkce` to the current user via NTFS ACLs.
+  Uses `System.Net.HttpListener` on `http://127.0.0.1:8126/` (served via Windows HTTP.sys with no firewall prompts) and
+  restricts `%LOCALAPPDATA%\aigw-token-pkce` to the current user via NTFS ACLs.
 - **Install** (run from inside `auth-code-pkce\`):
   ```powershell
   # Machine-wide (recommended for managed settings; requires elevated PowerShell for ProgramData):
