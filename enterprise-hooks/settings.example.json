@@ -9,7 +9,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/local/bin/run-hook precheck"
+            "command": "/usr/local/bin/run-hook precheck",
+            "timeout": 120
           }
         ]
       }

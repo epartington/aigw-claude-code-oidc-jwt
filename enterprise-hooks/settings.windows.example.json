@@ -9,7 +9,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"%LOCALAPPDATA%\\aigw-hook\\run-hook.cmd\" precheck"
+            "command": "\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\run-hook.cmd\" precheck",
+            "timeout": 120
           }
         ]
       }
@@ -19,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"%LOCALAPPDATA%\\aigw-hook\\run-hook.cmd\" stop-failure"
+            "command": "\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\run-hook.cmd\" stop-failure"
           }
         ]
       }

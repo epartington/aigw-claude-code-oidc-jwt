@@ -83,19 +83,25 @@ If the gateway rejects a token mid-turn (e.g. key rotation or revocation), the *
    ```
 
 ### Windows (native PowerShell)
-1. Copy the scripts into `%LOCALAPPDATA%\aigw-hook` (or `C:\ProgramData\aigw-hook`) and edit `run-hook.ps1` to point
-   `AIGW_TOKEN_HELPER` at your configured `tok.cmd`:
+1. Copy the scripts into the same `%LOCALAPPDATA%\aigw-token-pkce\bin` folder as your PKCE token helper (or
+   `%LOCALAPPDATA%\aigw-token\bin` if using Device Flow, or `C:\ProgramData\aigw-token-pkce` machine-wide) and confirm
+   `AIGW_TOKEN_HELPER` and `AIGW_CLAUDE_SETTINGS` in `run-hook.ps1`:
    ```powershell
-   $dest = "$env:LOCALAPPDATA\aigw-hook"
+   $dest = "$env:LOCALAPPDATA\aigw-token-pkce\bin"
    New-Item -ItemType Directory -Force $dest | Out-Null
    Copy-Item aigw-hook.ps1, aigw-hook.cmd, run-hook.ps1, run-hook.cmd $dest
    ```
-2. Copy [settings.windows.example.json](settings.windows.example.json) into `%USERPROFILE%\.claude\settings.json` and
-   fill in `ANTHROPIC_BASE_URL`.
-3. Sign in to your IdP and prime `settings.json`:
+   *(If you are testing with a project `.claude\settings.local.json` instead of `%USERPROFILE%\.claude\settings.json`,
+   update `AIGW_CLAUDE_SETTINGS` in `run-hook.ps1` to point at that `settings.local.json`.)*
+2. Copy [settings.windows.example.json](settings.windows.example.json) into `%USERPROFILE%\.claude\settings.json` (or
+   your project's `.claude\settings.local.json`) and fill in `ANTHROPIC_BASE_URL`.
+   *(If your Windows Claude Code build runs hooks via Git Bash instead of `cmd.exe`, replace `%LOCALAPPDATA%` in
+   `hooks.*.command` with your literal path, e.g. `C:\\Users\\<you>\\AppData\\Local\\aigw-token-pkce\\bin\\run-hook.cmd`.)*
+3. *(Optional — first prompt also signs in automatically via `UserPromptSubmit`)* Sign in to your IdP and prime
+   `settings.json` upfront to verify:
    ```powershell
    & "$env:LOCALAPPDATA\aigw-token-pkce\bin\tok.cmd" login
-   & "$env:LOCALAPPDATA\aigw-hook\run-hook.cmd" sync
+   & "$env:LOCALAPPDATA\aigw-token-pkce\bin\run-hook.cmd" sync
    ```
 
 - **Do NOT set `apiKeyHelper`, `ANTHROPIC_API_KEY`, or `ANTHROPIC_AUTH_TOKEN` for Anthropic Enterprise per-seat
