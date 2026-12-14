@@ -76,8 +76,9 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 ## 2. Install & Configure
 
 ### macOS / Linux
-1. Install `aigw-headers` and `run-headers` into `/usr/local/bin` (or `/opt/aigw/bin` for MDM) and confirm
-   `AIGW_TOKEN_HELPER` in `run-headers`:
+1. Install `aigw-headers` and `run-headers` into the same directory as your configured `tok` wrapper (e.g.
+   `/usr/local/bin`, `~/.local/bin` per-user, or `/opt/aigw/bin` for MDM). `run-headers` defaults `AIGW_TOKEN_HELPER`
+   to `$D/tok` in the same folder:
    ```bash
    install -m 755 aigw-headers /usr/local/bin/aigw-headers
    install -m 755 run-headers /usr/local/bin/run-headers
@@ -88,10 +89,10 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
    # {"x-portkey-api-key":"eyJ..."}
    ```
 3. Copy [settings.example.json](settings.example.json) into `~/.claude/settings.json` (or MDM `managed-settings.json`)
-   and fill in `ANTHROPIC_BASE_URL`.
-   *(Scope is **User or Managed only**—Claude Code ignores `customHeadersHelper` in `.claude/settings.json` and
-   `.claude/settings.local.json`. For isolated testing, use `CLAUDE_CONFIG_DIR=/tmp/claude-test` with `settings.json`
-   inside that directory.)*
+   and fill in `ANTHROPIC_BASE_URL` *(for per-user installs in `~/.local/bin`, set `"customHeadersHelper": "$HOME/.local/bin/run-headers"`)*:
+   - **Scope note:** `customHeadersHelper` is **User or Managed scope only**—Claude Code ignores it in `.claude/settings.json`
+     and `.claude/settings.local.json`. For isolated testing, use `CLAUDE_CONFIG_DIR=/tmp/claude-test` with
+     `settings.json` inside that directory.
 
 ### Windows (native PowerShell)
 1. Copy the scripts into the same `%LOCALAPPDATA%\aigw-token-pkce\bin` folder as your PKCE token helper (or

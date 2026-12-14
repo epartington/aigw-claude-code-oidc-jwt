@@ -34,7 +34,7 @@ def is_forbidden_header(name: str) -> bool:
 
 
 def main() -> int:
-    helper = os.environ.get("AIGW_TOKEN_HELPER", "").strip()
+    helper = os.path.expanduser(os.environ.get("AIGW_TOKEN_HELPER", "").strip())
     if not helper:
         sys.stderr.write("aigw-headers: set AIGW_TOKEN_HELPER (path to tok / aigw-token-pkce / aigw-token)\n")
         return 1
@@ -46,6 +46,12 @@ def main() -> int:
 
     timeout = int(os.environ.get("AIGW_HELPER_TIMEOUT", "28"))
     child_env = os.environ.copy()
+    # Ensure Homebrew / local binaries (python3, jq) are reachable from macOS GUI / IDE launches.
+    cur_path = child_env.get("PATH", "")
+    for extra in ("/opt/homebrew/bin", "/usr/local/bin"):
+        if extra not in cur_path.split(":"):
+            cur_path = f"{cur_path}:{extra}" if cur_path else extra
+    child_env["PATH"] = cur_path
     # Keep interactive PKCE browser login under Claude Code's 30 s customHeadersHelper limit.
     try:
         cur_login_timeout = int(child_env.get("AIGW_LOGIN_TIMEOUT", "25"))
