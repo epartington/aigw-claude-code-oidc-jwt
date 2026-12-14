@@ -53,7 +53,7 @@ If the gateway rejects a token mid-turn (e.g. key rotation or revocation), the *
 | `run-hook` / `run-hook.ps1` / `run-hook.cmd` | Optional wrappers setting `AIGW_TOKEN_HELPER` and `AIGW_CLAUDE_SETTINGS` so hook commands in `settings.json` stay short. |
 | `passthrough-config.example.json` | Example Prisma AIRS / Portkey gateway routing config forwarding `authorization` and `anthropic-beta` to Anthropic. |
 | `settings.example.json` | macOS/Linux Claude Code settings template (`ANTHROPIC_BASE_URL` + `UserPromptSubmit` & `StopFailure` hooks; **no `apiKeyHelper`**). |
-| `settings.windows.example.json` | Windows Claude Code settings template (with JSON-escaped `run-hook.cmd` paths; **no `apiKeyHelper`**). |
+| `settings.windows.example.json` | Windows Claude Code settings template (uses Git Bash `$LOCALAPPDATA` + `powershell.exe -File .../run-hook.ps1`; **no `apiKeyHelper`**). |
 
 ## 1. Prerequisites
 
@@ -95,8 +95,8 @@ If the gateway rejects a token mid-turn (e.g. key rotation or revocation), the *
    update `AIGW_CLAUDE_SETTINGS` in `run-hook.ps1` to point at that `settings.local.json`.)*
 2. Copy [settings.windows.example.json](settings.windows.example.json) into `%USERPROFILE%\.claude\settings.json` (or
    your project's `.claude\settings.local.json`) and fill in `ANTHROPIC_BASE_URL`.
-   *(If your Windows Claude Code build runs hooks via Git Bash instead of `cmd.exe`, replace `%LOCALAPPDATA%` in
-   `hooks.*.command` with your literal path, e.g. `C:\\Users\\<you>\\AppData\\Local\\aigw-token-pkce\\bin\\run-hook.cmd`.)*
+   *(Claude Code executes hook commands via Git Bash `/usr/bin/bash` on Windows, so the template uses `$LOCALAPPDATA`
+   rather than `%LOCALAPPDATA%`—`%...` triggers Bash job-control `fg: no job control`.)*
 3. *(Optional — first prompt also signs in automatically via `UserPromptSubmit`)* Sign in to your IdP and prime
    `settings.json` upfront to verify:
    ```powershell

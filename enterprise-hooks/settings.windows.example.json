@@ -9,7 +9,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\run-hook.cmd\" precheck",
+            "command": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"$LOCALAPPDATA/aigw-token-pkce/bin/run-hook.ps1\" precheck",
             "timeout": 120
           }
         ]
@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\run-hook.cmd\" stop-failure"
+            "command": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"$LOCALAPPDATA/aigw-token-pkce/bin/run-hook.ps1\" stop-failure"
           }
         ]
       }
