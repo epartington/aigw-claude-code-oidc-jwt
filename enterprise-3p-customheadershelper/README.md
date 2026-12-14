@@ -60,6 +60,7 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 | `passthrough-config.example.json` | Example Prisma AIRS / Portkey gateway routing config forwarding `authorization` and `anthropic-beta` to Anthropic. |
 | `settings.example.json` | macOS/Linux Claude Code settings template (`customHeadersHelper` + `ANTHROPIC_BASE_URL`; **no `apiKeyHelper`**). |
 | `settings.windows.example.json` | Windows Claude Code settings template (uses `%LOCALAPPDATA%\aigw-token-pkce\bin\run-headers.cmd` via `cmd.exe`). |
+| `ENTERPRISE-DEPLOYMENT.md` | Fleet & MDM rollout guide (Jamf/Kandji `.pkg`, Intune `.intunewin`, `managed-settings.json`, ACLs, code signing, phased rollout). |
 
 ## 1. Prerequisites
 
