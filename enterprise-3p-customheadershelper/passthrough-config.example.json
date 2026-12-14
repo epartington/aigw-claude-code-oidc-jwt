@@ -1,0 +1,7 @@
+{
+  "provider": "anthropic",
+  "forward_headers": [
+    "authorization",
+    "anthropic-beta"
+  ]
+}

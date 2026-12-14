@@ -1,0 +1,156 @@
+# Anthropic Enterprise Per-Seat + 3P Inference — `customHeadersHelper` Mode (`enterprise-3p-customheadershelper`)
+
+> **Supported Modes: Anthropic Enterprise Per-Seat (`claude login`) AND 3P Inference (Requires Claude Code v2.1.341+)**
+> Uses Claude Code's native **`customHeadersHelper`** setting to inject the short-lived IdP JWT into
+> `x-portkey-api-key` **in memory**, while leaving native **`claude login`** (`Authorization: Bearer` +
+> `anthropic-beta`) untouched.
+>
+> - **No local proxy** (no `LaunchAgent`, Scheduled Task, or loopback port)
+> - **No hooks or `settings.json` rewrites** (no JWT written to `settings.json`, no 3-second reload pause)
+> - **100% immutable `managed-settings.json`** for enterprise MDM rollouts
+> - **Works for both Anthropic Enterprise per-seat passthrough AND 3P inference** (Bedrock, Vertex, Foundry)
+>
+> On Claude Code **< v2.1.341**? Use **[../enterprise-proxy/](../enterprise-proxy/)** or
+> **[../enterprise-hooks/](../enterprise-hooks/)**.
+
+Zero external dependencies: **Python 3 stdlib** on macOS/Linux; **native PowerShell 5.1/7+** on Windows. Reuses your
+existing token helper from **[../3p-auth-code-pkce/](../3p-auth-code-pkce/)** (recommended) or
+**[../3p-device-flow/](../3p-device-flow/)**.
+
+## How it works
+
+```text
+Claude Code v2.1.341+ (native `claude login` — NO apiKeyHelper, NO hooks, NO proxy)
+  │  calls customHeadersHelper (`run-headers` -> `tok` / `aigw-token-pkce`)
+  │  receives JSON on stdout:  {"x-portkey-api-key": "<idp-jwt>"}
+  │  caches headers in memory (auto-refreshes before JWT exp, on TTL, or on 401/403)
+  │
+  │  Authorization: Bearer <anthropic-oauth-token>   (from `claude login`)
+  │  anthropic-beta: oauth-2025-04-20,...            (from `claude login`)
+  │  x-portkey-api-key: <idp-jwt>                    (from customHeadersHelper)
+  ▼
+https://<gateway-host>  (Prisma AIRS AI Gateway)
+  ├── validates x-portkey-api-key (IdP JWT) & logs user attribution (`email_id`)
+  ├── Anthropic Enterprise seat: forwards Authorization + anthropic-beta to api.anthropic.com
+  └── 3P inference: injects gateway's upstream Bedrock / Vertex / Foundry credentials
+```
+
+### Automatic Refresh & Timeout Rules (Claude Code `customHeadersHelper`)
+Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` automatically when:
+1. The cached headers are older than **5 minutes** (or `CLAUDE_CODE_CUSTOM_HEADERS_HELPER_TTL_MS`),
+2. A **JWT in the headers expires within 30 seconds** (and had >30 s remaining when printed), or
+3. A request fails with **`401` or `403`** (Claude Code retries the request once if the refreshed headers differ).
+
+> **30-second timeout & failure note:** Claude Code fails `customHeadersHelper` if it exits non-zero or takes longer
+> than **30 seconds**. On a first-run / expiring-JWT / `401` / `403` failure, Claude Code sends the request **without**
+> the helper's headers and shows the error in `/status`.
+> - `aigw-headers` caps `AIGW_LOGIN_TIMEOUT` to `25` s (`AIGW_HELPER_TIMEOUT=28`) so it exits cleanly before the 30 s
+>   cutoff.
+> - If your IdP requires slow interactive MFA (>25 s) or **Device Authorization Flow**, run `tok login` (or
+>   `tok.cmd login`) once in a terminal before launching `claude`.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `aigw-headers` | macOS/Linux helper (Python 3 stdlib only): runs `AIGW_TOKEN_HELPER` and prints `{"x-portkey-api-key":"<jwt>"}`. |
+| `aigw-headers.ps1` / `aigw-headers.cmd` | Native Windows helper (PowerShell 5.1 / 7+) and `.cmd` shim. |
+| `run-headers` / `run-headers.ps1` / `run-headers.cmd` | Optional wrappers setting `AIGW_TOKEN_HELPER` (and optional `AIGW_PORTKEY_PROVIDER`) so `settings.json` stays short. |
+| `passthrough-config.example.json` | Example Prisma AIRS / Portkey gateway routing config forwarding `authorization` and `anthropic-beta` to Anthropic. |
+| `settings.example.json` | macOS/Linux Claude Code settings template (`customHeadersHelper` + `ANTHROPIC_BASE_URL`; **no `apiKeyHelper`**). |
+| `settings.windows.example.json` | Windows Claude Code settings template (Git Bash `$LOCALAPPDATA` + `powershell.exe -File .../run-headers.ps1`). |
+
+## 1. Prerequisites
+
+1. **Claude Code v2.1.341 or later** (`claude --version`).
+2. **Gateway & IdP JWT setup:** Complete the shared gateway setup in **[../README.md](../README.md)** and configure a
+   working token helper in **[../3p-auth-code-pkce/](../3p-auth-code-pkce/)** (recommended for desktops) or
+   **[../3p-device-flow/](../3p-device-flow/)**. Verify `tok login` and `tok status` return a valid JWT first.
+3. **Gateway passthrough config:** In Strata Cloud Manager, create a routing config using
+   [passthrough-config.example.json](passthrough-config.example.json) and set it as your workspace's **User API Key
+   Configuration**.
+4. **Gateway accepts JWT in `x-portkey-api-key`:** Confirm your gateway validates the IdP JWT in `x-portkey-api-key`
+   while forwarding `Authorization: Bearer` downstream.
+
+## 2. Install & Configure
+
+### macOS / Linux
+1. Install `aigw-headers` and `run-headers` into `/usr/local/bin` (or `/opt/aigw/bin` for MDM) and confirm
+   `AIGW_TOKEN_HELPER` in `run-headers`:
+   ```bash
+   install -m 755 aigw-headers /usr/local/bin/aigw-headers
+   install -m 755 run-headers /usr/local/bin/run-headers
+   ```
+2. Verify it prints valid JSON:
+   ```bash
+   /usr/local/bin/run-headers
+   # {"x-portkey-api-key":"eyJ..."}
+   ```
+3. Copy [settings.example.json](settings.example.json) into `~/.claude/settings.json` (or MDM `managed-settings.json`)
+   and fill in `ANTHROPIC_BASE_URL`.
+
+### Windows (native PowerShell)
+1. Copy the scripts into the same `%LOCALAPPDATA%\aigw-token-pkce\bin` folder as your PKCE token helper (or
+   `C:\Program Files\aigw\bin` for MDM) and confirm `AIGW_TOKEN_HELPER` in `run-headers.ps1`:
+   ```powershell
+   $dest = "$env:LOCALAPPDATA\aigw-token-pkce\bin"
+   New-Item -ItemType Directory -Force $dest | Out-Null
+   Copy-Item aigw-headers.ps1, aigw-headers.cmd, run-headers.ps1, run-headers.cmd $dest
+   ```
+2. Verify it prints valid JSON:
+   ```powershell
+   & "$env:LOCALAPPDATA\aigw-token-pkce\bin\run-headers.cmd"
+   # {"x-portkey-api-key":"eyJ..."}
+   ```
+3. Copy [settings.windows.example.json](settings.windows.example.json) into `%USERPROFILE%\.claude\settings.json` (or
+   your project's `.claude\settings.local.json`, or MDM `C:\Program Files\ClaudeCode\managed-settings.json`) and fill in
+   `ANTHROPIC_BASE_URL`.
+   *(If your Windows Claude Code build executes `customHeadersHelper` via `cmd.exe` instead of Git Bash, use
+   `"customHeadersHelper": "\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\run-headers.cmd\""`.)*
+
+### Mode & Routing Options
+- **Anthropic Enterprise per-seat users:** Do **NOT** set `apiKeyHelper`, `ANTHROPIC_API_KEY`, or
+  `ANTHROPIC_AUTH_TOKEN` — Claude Code uses native **`claude login`**.
+- **Pure-3P-only users (no Anthropic Enterprise seat):** Add `"ANTHROPIC_API_KEY": "gateway-managed"` in `settings.json`
+  `env` so Claude Code skips `/login`—the gateway still validates `x-portkey-api-key` and injects its own Bedrock /
+  Vertex / Foundry credentials upstream.
+- **Selecting provider / config (`x-portkey-provider` / `x-portkey-config`):**
+  - If **Block Inline Configurations** is **ON** in Strata Cloud Manager (recommended), leave `AIGW_PORTKEY_PROVIDER`
+    and `AIGW_PORTKEY_CONFIG` unset—the gateway applies the workspace's **User API Key Configuration** automatically.
+  - If **Block Inline Configurations** is **OFF**, set `AIGW_PORTKEY_PROVIDER` in `run-headers` / `run-headers.ps1`:
+    - Enterprise passthrough: `anthropic`
+    - 3P catalog provider: `@<provider_name>` (or set `AIGW_PORTKEY_CONFIG="<config-id>"`)
+- **Do NOT also set `ANTHROPIC_CUSTOM_HEADERS` in `managed-settings.json`** if you rely on user-level
+  `customHeadersHelper` (Claude Code ignores user-level `customHeadersHelper` when managed settings define
+  `ANTHROPIC_CUSTOM_HEADERS`).
+- **Per-IdP `CLAUDE_CODE_CUSTOM_HEADERS_HELPER_TTL_MS`:**
+  - **Microsoft Entra ID / PingOne** (~60 min JWT): `"3000000"` (~50 min)
+  - **Okta / Idira / shorter JWTs**: `"600000"` (10 min) — Claude Code also auto-refreshes when a JWT is within 30 s of
+    `exp`.
+
+## 3. Verify
+
+1. Start `claude` and run `/login` to sign in with your **Anthropic Enterprise** account (once).
+2. Run `/status` to confirm `customHeadersHelper` succeeded with no errors.
+3. Send a prompt and confirm in **Strata Cloud Manager → AI Security → AI Gateway → Observability → Logs** that the
+   request shows your IdP user (`email_id`) and `auth_type=JWT`.
+
+## Environment Variables
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `AIGW_TOKEN_HELPER` | Path to your configured `tok` / `tok.cmd` (or `aigw-token-pkce` / `aigw-token`) | *(required)* |
+| `AIGW_JWT_HEADER` | JSON header key for the IdP JWT (cannot be `Authorization`, `Host`, `x-api-key`, `If-*`, or `anthropic-*`) | `x-portkey-api-key` |
+| `AIGW_PORTKEY_PROVIDER` | Optional `x-portkey-provider` header (`anthropic` or `@<provider_name>`) | *(unset)* |
+| `AIGW_PORTKEY_CONFIG` | Optional `x-portkey-config` header | *(unset)* |
+| `AIGW_HELPER_TIMEOUT` | Subprocess timeout in seconds (kept under Claude Code's 30 s limit) | `28` |
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `customHeadersHelper` ignored | Confirm `claude --version` is **v2.1.341+**, ensure `managed-settings.json` does not set `ANTHROPIC_CUSTOM_HEADERS`, and confirm the session provider isn't coming from Claude Desktop or the Enterprise Admin Console |
+| `/status` shows timeout after 28 s / 30 s | Run `tok login` (or `tok.cmd login`) in a terminal once so the IdP token is cached before launching `claude` |
+| `/usr/bin/bash: line 1: fg: no job control` on Windows | Use the `powershell.exe -File "$LOCALAPPDATA/..."` command from [settings.windows.example.json](settings.windows.example.json) rather than `%LOCALAPPDATA%` |
+| Downstream Anthropic returns `x-api-key missing or invalid` | Ensure `apiKeyHelper` is **removed**, run `/login` in Claude Code, and confirm your gateway passthrough config includes `"forward_headers": ["authorization", "anthropic-beta"]` |
+| Gateway returns `401` (`no API key`) | Run `run-headers` / `run-headers.cmd` manually in a terminal to confirm it prints `{"x-portkey-api-key":"eyJ..."}` with exit code `0` and nothing else on stdout |

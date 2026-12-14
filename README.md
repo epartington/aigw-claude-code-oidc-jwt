@@ -12,6 +12,7 @@ Before picking a folder, identify how Claude Code authenticates to your downstre
 | Mode | Downstream Model Provider | How Auth Works | Folder(s) | Status |
 |---|---|---|---|---|
 | **3P Inference (`apiKeyHelper`)** | **Gateway-managed credentials:** Amazon Bedrock, Google Vertex AI, Azure AI Foundry, or a gateway-managed Anthropic API key | Claude Code's `apiKeyHelper` puts the IdP JWT into `Authorization: Bearer` / `x-api-key`. The gateway validates the JWT and injects its own upstream provider credentials. **Does NOT work for Anthropic Enterprise per-seat (`claude login`) passthrough** (`apiKeyHelper` replaces Anthropic's OAuth token, causing Anthropic to return `x-api-key missing or invalid`). | [3p-device-flow/](3p-device-flow/)<br>[3p-auth-code-pkce/](3p-auth-code-pkce/) | **Ready** (macOS, Linux, Windows) |
+| **Anthropic Enterprise Per-Seat + 3P (`customHeadersHelper`)** | **Anthropic Enterprise seats (`claude login`)** and/or 3P providers | **Recommended on Claude Code v2.1.341+:** Native `customHeadersHelper` injects `{"x-portkey-api-key": "<idp-jwt>"}` in memory alongside `claude login` (`Authorization: Bearer`)—no proxy, no hooks, 100% immutable `managed-settings.json`. | [enterprise-3p-customheadershelper/](enterprise-3p-customheadershelper/) | **Ready** (macOS, Linux, Windows) |
 | **Anthropic Enterprise Per-Seat + 3P (Local Proxy)** | **Anthropic Enterprise seats (`claude login`)** and/or 3P providers | Keeps `claude login` untouched in `Authorization: Bearer` (no `apiKeyHelper`) and injects the IdP JWT into `x-portkey-api-key` in memory via a local loopback proxy with HTTP `498` fail-fast (inspired by [thresh97/aigw-claude-code-native-login](https://github.com/thresh97/aigw-claude-code-native-login)). | [enterprise-proxy/](enterprise-proxy/) | **Ready** (macOS, Linux, Windows) |
 | **Anthropic Enterprise Per-Seat + 3P (File / Hooks)** | **Anthropic Enterprise seats (`claude login`)** and/or 3P providers | Same two-header auth **without** a local proxy: Claude Code `UserPromptSubmit` & `StopFailure` hooks keep `x-portkey-api-key` fresh in `settings.json` and block prompts if signed out. | [enterprise-hooks/](enterprise-hooks/) | **Ready** (macOS, Linux, Windows) |
 
@@ -32,6 +33,7 @@ exact IdP setup divergences.
 .
 ├── README.md                     # High-level overview, 3P vs. Enterprise mode guide & shared SCM gateway setup
 ├── AUTH-FLOWS.md                 # Comparison of Device Flow vs. Auth Code + PKCE & enterprise security guidance
+├── ENTERPRISE-DEPLOYMENT.md      # MDM packaging (Jamf/Intune), managed-settings.json & immutable vs. writable files
 ├── LICENSE                       # MIT (original aigw-token © thresh97; modifications & docs © David Spears)
 ├── 3p-device-flow/               # 3P Inference (apiKeyHelper) — RFC 8628 Device Authorization (Bash & PowerShell)
 │   ├── README.md
@@ -44,6 +46,13 @@ exact IdP setup divergences.
 │   ├── aigw-token-pkce           # macOS / Linux Python 3 helper (stdlib only)
 │   ├── aigw-token-pkce.ps1/.cmd  # Native Windows PowerShell helper + .cmd shim
 │   ├── tok / tok.ps1/.cmd        # Optional wrappers for terminal login/status/logout
+│   └── settings*.example.json
+├── enterprise-3p-customheadershelper/ # Anthropic Enterprise (claude login) + 3P — native customHeadersHelper (v2.1.341+)
+│   ├── README.md
+│   ├── aigw-headers              # macOS / Linux Python 3 helper (stdlib only)
+│   ├── aigw-headers.ps1/.cmd     # Native Windows PowerShell helper + .cmd shim
+│   ├── run-headers / run-headers.ps1/.cmd
+│   ├── passthrough-config.example.json
 │   └── settings*.example.json
 ├── enterprise-proxy/             # Anthropic Enterprise per-seat (claude login) + 3P — Local loopback proxy
 │   ├── README.md
@@ -104,3 +113,5 @@ Follow the IdP setup steps in the folder for your chosen flow:
 - **Anthropic Enterprise per-seat (`claude login`) + 3P combined:**
   - Local proxy (in-memory JWT, instant `498` fail-fast): **[enterprise-proxy/README.md](enterprise-proxy/README.md)**
   - No-proxy script/hooks (`UserPromptSubmit` + `StopFailure`): **[enterprise-hooks/README.md](enterprise-hooks/README.md)**
+- **Enterprise MDM rollout & security hardening** (Jamf/Intune packaging, `managed-settings.json`, immutable vs.
+  writable files): **[ENTERPRISE-DEPLOYMENT.md](ENTERPRISE-DEPLOYMENT.md)**

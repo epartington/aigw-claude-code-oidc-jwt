@@ -1,0 +1,7 @@
+{
+  "customHeadersHelper": "/usr/local/bin/run-headers",
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://<gateway-host>",
+    "CLAUDE_CODE_CUSTOM_HEADERS_HELPER_TTL_MS": "3000000"
+  }
+}
