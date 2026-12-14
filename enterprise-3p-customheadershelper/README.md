@@ -1,9 +1,10 @@
 # Anthropic Enterprise Per-Seat + 3P Inference — `customHeadersHelper` Mode (`enterprise-3p-customheadershelper`)
 
 > **Supported Modes: Anthropic Enterprise Per-Seat (`claude login`) AND 3P Inference (Requires Claude Code v2.1.341+)**
-> Uses Claude Code's native **`customHeadersHelper`** setting to inject the short-lived IdP JWT into
-> `x-portkey-api-key` **in memory**, while leaving native **`claude login`** (`Authorization: Bearer` +
-> `anthropic-beta`) untouched.
+> Uses Claude Code's native
+> **[`customHeadersHelper`](https://code.claude.com/docs/en/settings-reference#customheadershelper)** setting to inject
+> the short-lived IdP JWT into `x-portkey-api-key` **in memory**, while leaving native **`claude login`**
+> (`Authorization: Bearer` + `anthropic-beta`) untouched.
 >
 > - **No local proxy** (no `LaunchAgent`, Scheduled Task, or loopback port)
 > - **No hooks or `settings.json` rewrites** (no JWT written to `settings.json`, no 3-second reload pause)
