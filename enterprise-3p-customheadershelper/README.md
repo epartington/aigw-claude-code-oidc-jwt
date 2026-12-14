@@ -88,6 +88,9 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
    ```
 3. Copy [settings.example.json](settings.example.json) into `~/.claude/settings.json` (or MDM `managed-settings.json`)
    and fill in `ANTHROPIC_BASE_URL`.
+   *(Scope is **User or Managed only**—Claude Code ignores `customHeadersHelper` in `.claude/settings.json` and
+   `.claude/settings.local.json`. For isolated testing, use `CLAUDE_CONFIG_DIR=/tmp/claude-test` with `settings.json`
+   inside that directory.)*
 
 ### Windows (native PowerShell)
 1. Copy the scripts into the same `%LOCALAPPDATA%\aigw-token-pkce\bin` folder as your PKCE token helper (or
@@ -103,10 +106,12 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
    # {"x-portkey-api-key":"eyJ..."}
    ```
 3. Copy [settings.windows.example.json](settings.windows.example.json) into `%USERPROFILE%\.claude\settings.json` (or
-   your project's `.claude\settings.local.json`, or MDM `C:\Program Files\ClaudeCode\managed-settings.json`) and fill in
-   `ANTHROPIC_BASE_URL`.
-   *(If your Windows Claude Code build executes `customHeadersHelper` via `cmd.exe` instead of Git Bash, use
-   `"customHeadersHelper": "\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\run-headers.cmd\""`.)*
+   MDM `C:\Program Files\ClaudeCode\managed-settings.json`) and fill in `ANTHROPIC_BASE_URL`.
+   - **Scope note:** `customHeadersHelper` is **User or Managed scope only**—Claude Code ignores it in project
+     `.claude\settings.json` or `.claude\settings.local.json`. For isolated testing without touching your main profile,
+     set `$env:CLAUDE_CONFIG_DIR = "$env:TEMP\claude-test"` and place `settings.json` inside that folder.
+   - *(If your Windows Claude Code build executes `customHeadersHelper` via `cmd.exe` instead of Git Bash, use
+     `"customHeadersHelper": "\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\run-headers.cmd\""`.)*
 
 ### Mode & Routing Options
 - **Anthropic Enterprise per-seat users:** Do **NOT** set `apiKeyHelper`, `ANTHROPIC_API_KEY`, or
@@ -149,7 +154,7 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 
 | Symptom | Fix |
 |---|---|
-| `customHeadersHelper` ignored | Confirm `claude --version` is **v2.1.341+**, ensure `managed-settings.json` does not set `ANTHROPIC_CUSTOM_HEADERS`, and confirm the session provider isn't coming from Claude Desktop or the Enterprise Admin Console |
+| `customHeadersHelper` ignored | Confirm `claude --version` is **v2.1.341+**, put `customHeadersHelper` in **User** (`~/.claude/settings.json` / `$CLAUDE_CONFIG_DIR/settings.json`) or **Managed** (`managed-settings.json`)—not project `.claude/settings*.json`, ensure `managed-settings.json` does not set `ANTHROPIC_CUSTOM_HEADERS`, and confirm the session provider isn't coming from Claude Desktop or the Enterprise Admin Console |
 | `/status` shows timeout after 28 s / 30 s | Run `tok login` (or `tok.cmd login`) in a terminal once so the IdP token is cached before launching `claude` |
 | `/usr/bin/bash: line 1: fg: no job control` on Windows | Use the `powershell.exe -File "$LOCALAPPDATA/..."` command from [settings.windows.example.json](settings.windows.example.json) rather than `%LOCALAPPDATA%` |
 | Downstream Anthropic returns `x-api-key missing or invalid` | Ensure `apiKeyHelper` is **removed**, run `/login` in Claude Code, and confirm your gateway passthrough config includes `"forward_headers": ["authorization", "anthropic-beta"]` |
