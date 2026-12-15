@@ -49,9 +49,10 @@ exact IdP setup divergences.
 │   └── settings*.example.json
 ├── enterprise-3p-customheadershelper/ # Anthropic Enterprise (claude login) + 3P — native customHeadersHelper (v2.1.341+)
 │   ├── README.md
-│   ├── aigw-headers              # macOS / Linux Python 3 helper (stdlib only)
-│   ├── aigw-headers.ps1/.cmd     # Native Windows PowerShell helper + .cmd shim
-│   ├── run-headers / run-headers.ps1/.cmd
+│   ├── ENTERPRISE-DEPLOYMENT.md  # Fleet/MDM rollout guide (Jamf/Intune, managed-settings.json, code signing)
+│   ├── aigw-token-pkce           # macOS / Linux all-in-one PKCE + headers helper (Python 3 stdlib only)
+│   ├── aigw-token-pkce.ps1/.cmd  # Native Windows all-in-one PKCE + headers helper + .cmd shim
+│   ├── config.example.json       # Shared OS-agnostic IdP config (OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_SCOPE)
 │   ├── passthrough-config.example.json
 │   └── settings*.example.json
 ├── enterprise-proxy/             # Anthropic Enterprise per-seat (claude login) + 3P — Local loopback proxy

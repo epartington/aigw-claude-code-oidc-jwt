@@ -7,18 +7,26 @@
   127.0.0.1 loopback callback listener. Zero external dependencies.
 
   Usage:
-    aigw-token-pkce.cmd [token]   print an access token on stdout (cached, refreshed, or browser sign-in)
+    aigw-token-pkce.cmd headers   print JSON headers for Claude Code customHeadersHelper ({"x-portkey-api-key":"<jwt>"})
+    aigw-token-pkce.cmd [token]   print a raw access token on stdout (cached, refreshed, or browser sign-in)
     aigw-token-pkce.cmd login     run interactive browser sign-in if not already cached/refreshable
     aigw-token-pkce.cmd logout    revoke refresh token at IdP (if advertised) and delete local cache
     aigw-token-pkce.cmd status    show cached token claims and expiry (never prints the token itself)
 
-  Config (environment variables):
+  Configuration:
+    Reads optional config.json next to this script (or path in AIGW_CONFIG).
+    Environment variables always take precedence over config.json.
+
+  Environment / config.json keys:
     OIDC_ISSUER               issuer URL; endpoints come from $OIDC_ISSUER/.well-known/openid-configuration
     OIDC_CLIENT_ID            public OIDC application client ID
     OIDC_SCOPE                scopes to request (default: "openid profile offline_access")
+    AIGW_JWT_HEADER           JSON header key for `headers` mode (default: "x-portkey-api-key")
+    AIGW_PORTKEY_PROVIDER     optional x-portkey-provider header (omit if Block Inline Configurations is ON)
+    AIGW_PORTKEY_CONFIG       optional x-portkey-config header (omit if Block Inline Configurations is ON)
     AIGW_CALLBACK_PORTS       comma-separated loopback ports to try (default: "8126,8127,8128")
     AIGW_CALLBACK_PATH        callback path (default: "/callback")
-    AIGW_LOGIN_TIMEOUT        seconds to wait for browser sign-in (default: 120)
+    AIGW_LOGIN_TIMEOUT        seconds to wait for browser sign-in (default: 120; capped at 25 in `headers` mode)
     AIGW_HTTP_TIMEOUT         seconds per IdP HTTP call (default: 15)
     AIGW_REFRESH_MARGIN       renew when fewer than this many seconds remain (default: 60)
     AIGW_RETRY_WINDOW         re-run within this many seconds of serving -> force refresh (default: 5)
@@ -209,26 +217,48 @@ function Get-Prop($Obj, [string]$Name) {
   return $p.Value
 }
 
-# --- Configuration (initialize LogFile first for StrictMode safety) ---
-$script:LogFile = if ($env:AIGW_TOKEN_LOG) { $env:AIGW_TOKEN_LOG } else { '' }
-$script:Issuer = if ($env:OIDC_ISSUER) { $env:OIDC_ISSUER.Trim() } else { '' }
-if ([string]::IsNullOrWhiteSpace($script:Issuer)) { Fail 'set OIDC_ISSUER' }
+# --- Configuration (env vars override adjacent config.json; initialize LogFile first for StrictMode safety) ---
+$script:ConfigObj = $null
+$cfgPath = if ($env:AIGW_CONFIG) { $env:AIGW_CONFIG.Trim() } else { Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'config.json' }
+if (Test-Path -LiteralPath $cfgPath) {
+  try {
+    $script:ConfigObj = ConvertFrom-JsonSafe ([System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8))
+  } catch { $script:ConfigObj = $null }
+}
 
-$script:ClientId = if ($env:OIDC_CLIENT_ID) { $env:OIDC_CLIENT_ID.Trim() } else { '' }
-if ([string]::IsNullOrWhiteSpace($script:ClientId)) { Fail 'set OIDC_CLIENT_ID' }
+function Get-Cfg([string]$Name, [string]$Default = '') {
+  $envVal = [System.Environment]::GetEnvironmentVariable($Name)
+  if (-not [string]::IsNullOrEmpty($envVal)) { return $envVal }
+  $cfgVal = Get-Prop $script:ConfigObj $Name
+  if ($null -ne $cfgVal -and [string]$cfgVal -ne '') { return [string]$cfgVal }
+  return $Default
+}
 
-$script:Scope = if ($env:OIDC_SCOPE) { $env:OIDC_SCOPE.Trim() } else { 'openid profile offline_access' }
-$portsRaw = if ($env:AIGW_CALLBACK_PORTS) { $env:AIGW_CALLBACK_PORTS } else { '8126,8127,8128' }
+$script:LogFile = Get-Cfg 'AIGW_TOKEN_LOG' ''
+$script:Issuer = (Get-Cfg 'OIDC_ISSUER' '').Trim()
+if ([string]::IsNullOrWhiteSpace($script:Issuer)) { Fail 'set OIDC_ISSUER (in config.json or environment)' }
+
+$script:ClientId = (Get-Cfg 'OIDC_CLIENT_ID' '').Trim()
+if ([string]::IsNullOrWhiteSpace($script:ClientId)) { Fail 'set OIDC_CLIENT_ID (in config.json or environment)' }
+
+$script:Scope = (Get-Cfg 'OIDC_SCOPE' 'openid profile offline_access').Trim()
+$script:JwtHeader = (Get-Cfg 'AIGW_JWT_HEADER' 'x-portkey-api-key').Trim()
+if ([string]::IsNullOrWhiteSpace($script:JwtHeader)) { $script:JwtHeader = 'x-portkey-api-key' }
+$script:PortkeyProvider = (Get-Cfg 'AIGW_PORTKEY_PROVIDER' '').Trim()
+$script:PortkeyConfig = (Get-Cfg 'AIGW_PORTKEY_CONFIG' '').Trim()
+
+$portsRaw = Get-Cfg 'AIGW_CALLBACK_PORTS' '8126,8127,8128'
 $script:CallbackPorts = @($portsRaw.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' } | ForEach-Object { [int]$_ })
-$script:CallbackPath = if ($env:AIGW_CALLBACK_PATH) { $env:AIGW_CALLBACK_PATH.Trim() } else { '/callback' }
-$script:LoginTimeout = if ($env:AIGW_LOGIN_TIMEOUT) { [int]$env:AIGW_LOGIN_TIMEOUT } else { 120 }
-$script:HttpTimeout = if ($env:AIGW_HTTP_TIMEOUT) { [int]$env:AIGW_HTTP_TIMEOUT } else { 15 }
-$script:Margin = if ($env:AIGW_REFRESH_MARGIN) { [int]$env:AIGW_REFRESH_MARGIN } else { 60 }
-$script:RetryWindow = if ($env:AIGW_RETRY_WINDOW) { [int]$env:AIGW_RETRY_WINDOW } else { 5 }
-$script:NoBrowser = ($env:AIGW_NO_BROWSER -eq '1')
+$script:CallbackPath = (Get-Cfg 'AIGW_CALLBACK_PATH' '/callback').Trim()
+$script:LoginTimeout = [int](Get-Cfg 'AIGW_LOGIN_TIMEOUT' '120')
+$script:HttpTimeout = [int](Get-Cfg 'AIGW_HTTP_TIMEOUT' '15')
+$script:Margin = [int](Get-Cfg 'AIGW_REFRESH_MARGIN' '60')
+$script:RetryWindow = [int](Get-Cfg 'AIGW_RETRY_WINDOW' '5')
+$script:NoBrowser = ((Get-Cfg 'AIGW_NO_BROWSER' '0') -eq '1')
 
-if ($env:AIGW_TOKEN_CACHE) {
-  $script:CacheDir = $env:AIGW_TOKEN_CACHE
+$cfgCache = Get-Cfg 'AIGW_TOKEN_CACHE' ''
+if ($cfgCache) {
+  $script:CacheDir = $cfgCache
 } elseif ($env:LOCALAPPDATA) {
   $script:CacheDir = Join-Path $env:LOCALAPPDATA 'aigw-token-pkce'
 } else {
@@ -478,7 +508,7 @@ function Invoke-InteractiveLogin {
 }
 
 # --- Commands ---
-function Invoke-CmdToken {
+function Get-AccessToken {
   if ((Test-Path -LiteralPath $script:ServedFile) -and (Test-Path -LiteralPath $script:TokensFile)) {
     $elapsed = $script:Now - (Get-FileMtimeUnix $script:ServedFile)
     if ($elapsed -lt $script:RetryWindow) {
@@ -504,7 +534,31 @@ function Invoke-CmdToken {
   }
 
   [System.IO.File]::WriteAllText($script:ServedFile, '', $Utf8NoBom)
-  [Console]::Out.Write($at)
+  return $at
+}
+
+function Invoke-CmdToken {
+  [Console]::Out.Write((Get-AccessToken))
+}
+
+function Invoke-CmdHeaders {
+  $low = $script:JwtHeader.ToLowerInvariant()
+  if ($low -in @('authorization', 'host', 'x-api-key') -or
+      $low.StartsWith('if-') -or $low.StartsWith('anthropic-')) {
+    Fail "header '$($script:JwtHeader)' is forbidden by customHeadersHelper"
+  }
+  # Keep interactive PKCE login under Claude Code's 30 s customHeadersHelper limit.
+  if ($script:LoginTimeout -gt 25) { $script:LoginTimeout = 25 }
+  $at = Get-AccessToken
+  $headers = [ordered]@{}
+  $headers[$script:JwtHeader] = $at
+  if (-not [string]::IsNullOrWhiteSpace($script:PortkeyProvider)) {
+    $headers['x-portkey-provider'] = $script:PortkeyProvider
+  }
+  if (-not [string]::IsNullOrWhiteSpace($script:PortkeyConfig)) {
+    $headers['x-portkey-config'] = $script:PortkeyConfig
+  }
+  [Console]::Out.WriteLine(($headers | ConvertTo-Json -Compress))
 }
 
 function Invoke-CmdLogin {
@@ -567,9 +621,10 @@ function Invoke-CmdStatus {
 }
 
 switch ($Command) {
-  'token'  { Invoke-CmdToken }
-  'login'  { Invoke-CmdLogin }
-  'logout' { Invoke-CmdLogout }
-  'status' { Invoke-CmdStatus }
-  default  { Write-Stderr 'usage: aigw-token-pkce [token|login|logout|status]'; exit 2 }
+  'headers' { Invoke-CmdHeaders }
+  'token'   { Invoke-CmdToken }
+  'login'   { Invoke-CmdLogin }
+  'logout'  { Invoke-CmdLogout }
+  'status'  { Invoke-CmdStatus }
+  default   { Write-Stderr 'usage: aigw-token-pkce [headers|token|login|logout|status]'; exit 2 }
 }

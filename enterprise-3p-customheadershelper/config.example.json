@@ -1,0 +1,6 @@
+{
+  "OIDC_ISSUER": "https://login.microsoftonline.com/<tenant-id>/v2.0",
+  "OIDC_CLIENT_ID": "<public-app-client-id>",
+  "OIDC_SCOPE": "openid profile offline_access api://<public-app-client-id>/completions.write",
+  "AIGW_JWT_HEADER": "x-portkey-api-key"
+}

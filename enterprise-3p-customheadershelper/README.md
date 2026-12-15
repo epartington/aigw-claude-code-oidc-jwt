@@ -6,24 +6,23 @@
 > the short-lived IdP JWT into `x-portkey-api-key` **in memory**, while leaving native **`claude login`**
 > (`Authorization: Bearer` + `anthropic-beta`) untouched.
 >
-> - **No local proxy** (no `LaunchAgent`, Scheduled Task, or loopback port)
-> - **No hooks or `settings.json` rewrites** (no JWT written to `settings.json`, no 3-second reload pause)
-> - **100% immutable `managed-settings.json`** for enterprise MDM rollouts
+> - **1 script per OS + 1 shared `config.json`** (`aigw-token-pkce` on macOS/Linux; `aigw-token-pkce.ps1` + `.cmd` on Windows)
+> - **No local proxy, no hooks, no `settings.json` rewrites, no wrapper scripts**
+> - **100% immutable `managed-settings.json`** for enterprise MDM rollouts (and sign `aigw-token-pkce.ps1` once—never edit it for tenant config)
 > - **Works for both Anthropic Enterprise per-seat passthrough AND 3P inference** (Bedrock, Vertex, Foundry)
 >
 > On Claude Code **< v2.1.341**? Use **[../enterprise-proxy/](../enterprise-proxy/)** or
 > **[../enterprise-hooks/](../enterprise-hooks/)**.
 
 **100% self-contained** with zero external dependencies (**Python 3 stdlib** on macOS/Linux; **native PowerShell
-5.1/7+** on Windows). Includes the full OAuth 2.0 Authorization Code + PKCE (`127.0.0.1` callback) token helper
-(`aigw-token-pkce*` + `tok*`) alongside the `customHeadersHelper` wrapper (`aigw-headers*` + `run-headers*`)—no other
-folder is required. *(Need RFC 8628 Device Flow instead of PKCE? Point `AIGW_TOKEN_HELPER` at `../3p-device-flow/tok`.)*
+5.1/7+** on Windows).
 
 ## How it works
 
 ```text
 Claude Code v2.1.341+ (native `claude login` — NO apiKeyHelper, NO hooks, NO proxy)
-  │  calls customHeadersHelper (`run-headers` -> `tok` / `aigw-token-pkce`)
+  │  calls customHeadersHelper (`aigw-token-pkce headers`)
+  │  reads adjacent `config.json` (or env vars) & caches IdP token per user
   │  receives JSON on stdout:  {"x-portkey-api-key": "<idp-jwt>"}
   │  caches headers in memory (auto-refreshes before JWT exp, on TTL, or on 401/403)
   │
@@ -46,25 +45,22 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 > **30-second timeout & failure note:** Claude Code fails `customHeadersHelper` if it exits non-zero or takes longer
 > than **30 seconds**. On a first-run / expiring-JWT / `401` / `403` failure, Claude Code sends the request **without**
 > the helper's headers and shows the error in `/status`.
-> - `aigw-headers` caps `AIGW_LOGIN_TIMEOUT` to `25` s (`AIGW_HELPER_TIMEOUT=28`) so it exits cleanly before the 30 s
+> - `aigw-token-pkce headers` caps `AIGW_LOGIN_TIMEOUT` to `25` s so interactive login exits cleanly before the 30 s
 >   cutoff.
-> - If your IdP requires slow interactive MFA (>25 s) or **Device Authorization Flow**, run `tok login` (or
->   `tok.cmd login`) once in a terminal before launching `claude`.
+> - If your IdP requires slow interactive MFA (>25 s), run `aigw-token-pkce login` (or `aigw-token-pkce.cmd login`)
+>   once in a terminal before launching `claude`.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `aigw-token-pkce` | macOS/Linux OAuth 2.0 Authorization Code + PKCE token helper (Python 3 stdlib only, `127.0.0.1:8126–8128/callback`). |
-| `aigw-token-pkce.ps1` / `aigw-token-pkce.cmd` | Native Windows PKCE token helper (PowerShell 5.1/7+, `System.Net.HttpListener`) and `.cmd` shim. |
-| `tok` / `tok.ps1` / `tok.cmd` | IdP config wrapper (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_SCOPE`) for `login` / `status` / `logout` / `token`. Stores token cache in per-user XDG / `%LOCALAPPDATA%` so it works from read-only MDM directories. |
-| `aigw-headers` | macOS/Linux `customHeadersHelper` (Python 3 stdlib only): runs `AIGW_TOKEN_HELPER` and prints `{"x-portkey-api-key":"<jwt>"}`. |
-| `aigw-headers.ps1` / `aigw-headers.cmd` | Native Windows `customHeadersHelper` (PowerShell 5.1/7+) and `.cmd` shim. |
-| `run-headers` / `run-headers.ps1` / `run-headers.cmd` | Entry-point wrappers that auto-resolve `tok` / `tok.cmd` from the same folder (zero path edits across per-user or MDM installs). |
+| `aigw-token-pkce` | macOS/Linux all-in-one PKCE helper (Python 3 stdlib only): `headers`, `token`, `login`, `status`, `logout`. |
+| `aigw-token-pkce.ps1` / `aigw-token-pkce.cmd` | Native Windows all-in-one PKCE helper (PowerShell 5.1/7+, `System.Net.HttpListener`) and `.cmd` shim. |
+| `config.example.json` | Shared OS-agnostic IdP config template (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_SCOPE`, `AIGW_JWT_HEADER`). Copy to `config.json` alongside the script. |
 | `passthrough-config.example.json` | Example Prisma AIRS / Portkey gateway routing config forwarding `authorization` and `anthropic-beta` to Anthropic. |
 | `settings.example.json` | macOS/Linux Claude Code settings template (`customHeadersHelper` + `ANTHROPIC_BASE_URL`; **no `apiKeyHelper`**). |
-| `settings.windows.example.json` | Windows Claude Code settings template (uses `%LOCALAPPDATA%\aigw-token-pkce\bin\run-headers.cmd` via `cmd.exe`). |
-| `ENTERPRISE-DEPLOYMENT.md` | Fleet & MDM rollout guide (Jamf/Kandji `.pkg`, Intune `.intunewin`, `managed-settings.json`, ACLs, code signing, phased rollout). |
+| `settings.windows.example.json` | Windows Claude Code settings template (uses `"\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\aigw-token-pkce.cmd\" headers"` via `cmd.exe`). |
+| `ENTERPRISE-DEPLOYMENT.md` | Fleet & MDM rollout guide (Jamf/Kandji `.pkg`, Intune `.intunewin`, `managed-settings.json`, ACLs, single-script code signing, phased rollout). |
 
 ## 1. Prerequisites
 
@@ -90,39 +86,43 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 ## 2. Install & Configure
 
 ### macOS / Linux
-1. Edit `tok` with your `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_SCOPE`, then install all four scripts into
-   `/usr/local/bin` (or `~/.local/bin` per-user, or `/opt/aigw/bin` for MDM):
+1. Install `aigw-token-pkce` and `config.json` into `/usr/local/bin` (or `~/.local/bin` per-user, or `/opt/aigw/bin`
+   for MDM), then edit `config.json` with your `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_SCOPE`:
    ```bash
-   install -m 755 aigw-token-pkce tok aigw-headers run-headers /usr/local/bin/
+   install -m 755 aigw-token-pkce /usr/local/bin/aigw-token-pkce
+   install -m 644 config.example.json /usr/local/bin/config.json
    ```
-2. Sign in once and verify `run-headers` prints valid JSON:
+   *(Token cache is stored per-user in `~/.cache/aigw-token-pkce`, so the install directory can be read-only.)*
+2. Sign in once and verify `headers` prints valid JSON:
    ```bash
-   /usr/local/bin/tok login
-   /usr/local/bin/tok status
-   /usr/local/bin/run-headers
+   /usr/local/bin/aigw-token-pkce login
+   /usr/local/bin/aigw-token-pkce status
+   /usr/local/bin/aigw-token-pkce headers
    # {"x-portkey-api-key":"eyJ..."}
    ```
 3. Copy [settings.example.json](settings.example.json) into `~/.claude/settings.json` and fill in `ANTHROPIC_BASE_URL`
-   *(for per-user `~/.local/bin`, set `"customHeadersHelper": "$HOME/.local/bin/run-headers"`; for MDM fleet rollout
-   using `/opt/aigw/bin` + `managed-settings.json`, see [ENTERPRISE-DEPLOYMENT.md](ENTERPRISE-DEPLOYMENT.md))*:
+   *(for per-user `~/.local/bin`, set `"customHeadersHelper": "$HOME/.local/bin/aigw-token-pkce headers"`; for MDM
+   fleet rollout using `/opt/aigw/bin` + `managed-settings.json`, see [ENTERPRISE-DEPLOYMENT.md](ENTERPRISE-DEPLOYMENT.md))*:
    - **Scope note:** `customHeadersHelper` is **User or Managed scope only**—Claude Code ignores it in `.claude/settings.json`
      and `.claude/settings.local.json`. For isolated testing, use `CLAUDE_CONFIG_DIR=/tmp/claude-test` with
      `settings.json` inside that directory.
 
 ### Windows (native PowerShell)
-1. Edit `tok.ps1` with your `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_SCOPE`, then copy all eight scripts into
-   `%LOCALAPPDATA%\aigw-token-pkce\bin` (or `C:\Program Files\aigw\bin` for MDM—`run-headers.ps1` auto-resolves
-   `tok.cmd` from the same folder):
+1. Copy `aigw-token-pkce.ps1`, `aigw-token-pkce.cmd`, and `config.example.json` (as `config.json`) into
+   `%LOCALAPPDATA%\aigw-token-pkce\bin` (or `C:\Program Files\aigw\bin` for MDM), then edit `config.json` with your
+   `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_SCOPE`:
    ```powershell
    $dest = "$env:LOCALAPPDATA\aigw-token-pkce\bin"
    New-Item -ItemType Directory -Force $dest | Out-Null
-   Copy-Item aigw-token-pkce.ps1, aigw-token-pkce.cmd, tok.ps1, tok.cmd, aigw-headers.ps1, aigw-headers.cmd, run-headers.ps1, run-headers.cmd $dest
+   Copy-Item aigw-token-pkce.ps1, aigw-token-pkce.cmd $dest
+   Copy-Item config.example.json (Join-Path $dest 'config.json')
    ```
-2. Sign in once and verify `run-headers.cmd` prints valid JSON:
+   *(Token cache is stored per-user in `%LOCALAPPDATA%\aigw-token-pkce`, so the install directory can be read-only.)*
+2. Sign in once and verify `headers` prints valid JSON:
    ```powershell
-   & "$env:LOCALAPPDATA\aigw-token-pkce\bin\tok.cmd" login
-   & "$env:LOCALAPPDATA\aigw-token-pkce\bin\tok.cmd" status
-   & "$env:LOCALAPPDATA\aigw-token-pkce\bin\run-headers.cmd"
+   & "$env:LOCALAPPDATA\aigw-token-pkce\bin\aigw-token-pkce.cmd" login
+   & "$env:LOCALAPPDATA\aigw-token-pkce\bin\aigw-token-pkce.cmd" status
+   & "$env:LOCALAPPDATA\aigw-token-pkce\bin\aigw-token-pkce.cmd" headers
    # {"x-portkey-api-key":"eyJ..."}
    ```
 3. Copy [settings.windows.example.json](settings.windows.example.json) into `%USERPROFILE%\.claude\settings.json` and
@@ -133,8 +133,8 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
      set `$env:CLAUDE_CONFIG_DIR = "$env:TEMP\claude-test"` and place `settings.json` inside that folder.
    - **Shell & quoting note:** On Windows, `customHeadersHelper` executes via `cmd.exe` (like `apiKeyHelper`), so keep
      the escaped inner quotes and double backslashes in JSON so spaces in paths or usernames work reliably:
-     - Per-user: `"customHeadersHelper": "\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\run-headers.cmd\""`
-     - MDM fleet: `"customHeadersHelper": "\"C:\\Program Files\\aigw\\bin\\run-headers.cmd\""`
+     - Per-user: `"customHeadersHelper": "\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\aigw-token-pkce.cmd\" headers"`
+     - MDM fleet: `"customHeadersHelper": "\"C:\\Program Files\\aigw\\bin\\aigw-token-pkce.cmd\" headers"`
 
 ### Mode & Routing Options
 - **Anthropic Enterprise per-seat users:** Do **NOT** set `apiKeyHelper`, `ANTHROPIC_API_KEY`, or
@@ -145,9 +145,8 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 - **Selecting provider / config (`x-portkey-provider` / `x-portkey-config`):**
   - If **Block Inline Configurations** is **ON** in Strata Cloud Manager (recommended), leave `AIGW_PORTKEY_PROVIDER`
     and `AIGW_PORTKEY_CONFIG` unset—the gateway applies the workspace's **User API Key Configuration** automatically.
-  - If **Block Inline Configurations** is **OFF**, set `AIGW_PORTKEY_PROVIDER` in `run-headers` / `run-headers.ps1`:
-    - Enterprise passthrough: `anthropic`
-    - 3P catalog provider: `@<provider_name>` (or set `AIGW_PORTKEY_CONFIG="<config-id>"`)
+  - If **Block Inline Configurations** is **OFF**, add `"AIGW_PORTKEY_PROVIDER": "anthropic"` (or `"@<provider_name>"`
+    for a 3P catalog provider, or `"AIGW_PORTKEY_CONFIG": "<config-id>"`) to `config.json` (or `env`).
 - **Do NOT also set `ANTHROPIC_CUSTOM_HEADERS` in `managed-settings.json`** if you rely on user-level
   `customHeadersHelper` (Claude Code ignores user-level `customHeadersHelper` when managed settings define
   `ANTHROPIC_CUSTOM_HEADERS`).
@@ -163,22 +162,30 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 3. Send a prompt and confirm in **Strata Cloud Manager → AI Security → AI Gateway → Observability → Logs** that the
    request shows your IdP user (`email_id`) and `auth_type=JWT`.
 
-## Environment Variables
+## Configuration Keys (`config.json` or Environment Variables)
 
-| Variable | Meaning | Default |
+Environment variables always override `config.json` (set `AIGW_CONFIG` to load a config file from a custom path).
+
+| Key | Meaning | Default |
 |---|---|---|
-| `AIGW_TOKEN_HELPER` | Path to your configured `tok` / `tok.cmd` (or `aigw-token-pkce` / `aigw-token`) | `$D/tok` / `$D\tok.cmd` via `run-headers*` *(required if calling `aigw-headers*` directly)* |
-| `AIGW_JWT_HEADER` | JSON header key for the IdP JWT (cannot be `Authorization`, `Host`, `x-api-key`, `If-*`, or `anthropic-*`) | `x-portkey-api-key` |
+| `OIDC_ISSUER` | OIDC issuer URL (`.well-known/openid-configuration`) | *(required)* |
+| `OIDC_CLIENT_ID` | Public OIDC application client ID | *(required)* |
+| `OIDC_SCOPE` | OAuth scopes to request | `openid profile offline_access` |
+| `AIGW_JWT_HEADER` | JSON header key for `headers` mode (cannot be `Authorization`, `Host`, `x-api-key`, `If-*`, or `anthropic-*`) | `x-portkey-api-key` |
 | `AIGW_PORTKEY_PROVIDER` | Optional `x-portkey-provider` header (`anthropic` or `@<provider_name>`) | *(unset)* |
 | `AIGW_PORTKEY_CONFIG` | Optional `x-portkey-config` header | *(unset)* |
-| `AIGW_HELPER_TIMEOUT` | Subprocess timeout in seconds (kept under Claude Code's 30 s limit) | `28` |
+| `AIGW_LOGIN_TIMEOUT` | Seconds to wait for browser sign-in (`headers` mode caps at `25` s) | `120` |
+| `AIGW_REFRESH_MARGIN` | Renew cached JWT when fewer than N seconds remain | `60` |
+| `AIGW_TOKEN_CACHE` | Per-user cache directory | `~/.cache/aigw-token-pkce` / `%LOCALAPPDATA%\aigw-token-pkce` |
+| `AIGW_TOKEN_LOG` | Optional one-line-per-run log file (never logs tokens) | *(unset)* |
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
 | `customHeadersHelper` ignored | Confirm `claude --version` is **v2.1.341+**, put `customHeadersHelper` in **User** (`~/.claude/settings.json` / `$CLAUDE_CONFIG_DIR/settings.json`) or **Managed** (`managed-settings.json`)—not project `.claude/settings*.json`, ensure `managed-settings.json` does not set `ANTHROPIC_CUSTOM_HEADERS`, and confirm the session provider isn't coming from Claude Desktop or the Enterprise Admin Console |
-| `/status` shows timeout after 28 s / 30 s | Run `tok login` (or `tok.cmd login`) in a terminal once so the IdP token is cached before launching `claude` |
-| `/status` shows `$LOCALAPPDATA/... does not exist` on Windows | `customHeadersHelper` runs via `cmd.exe` (not Git Bash)—use `"\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\run-headers.cmd\""` as in [settings.windows.example.json](settings.windows.example.json) |
+| `/status` shows `set OIDC_ISSUER` | Confirm `config.json` sits in the same folder as `aigw-token-pkce` / `aigw-token-pkce.ps1` (or pass `OIDC_*` in `env`) |
+| `/status` shows timeout after 25 s / 30 s | Run `aigw-token-pkce login` (or `aigw-token-pkce.cmd login`) in a terminal once so the IdP token is cached before launching `claude` |
+| `/status` shows `$LOCALAPPDATA/... does not exist` on Windows | `customHeadersHelper` runs via `cmd.exe` (not Git Bash)—use `"\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\aigw-token-pkce.cmd\" headers"` as in [settings.windows.example.json](settings.windows.example.json) |
 | Downstream Anthropic returns `x-api-key missing or invalid` | Ensure `apiKeyHelper` is **removed**, run `/login` in Claude Code, and confirm your gateway passthrough config includes `"forward_headers": ["authorization", "anthropic-beta"]` |
-| Gateway returns `401` (`no API key`) | Run `run-headers` / `run-headers.cmd` manually in a terminal to confirm it prints `{"x-portkey-api-key":"eyJ..."}` with exit code `0` and nothing else on stdout |
+| Gateway returns `401` (`no API key`) | Run `aigw-token-pkce headers` (or `aigw-token-pkce.cmd headers`) manually in a terminal to confirm it prints `{"x-portkey-api-key":"eyJ..."}` with exit code `0` and nothing else on stdout |

@@ -5,18 +5,26 @@ Uses OAuth 2.0 Authorization Code + PKCE (S256) with a temporary 127.0.0.1 callb
 Zero external dependencies (Python 3 standard library only).
 
 Commands:
-  aigw-token-pkce [token]   print an access token on stdout (cached, refreshed, or browser sign-in)
+  aigw-token-pkce headers   print JSON headers for Claude Code customHeadersHelper ({"x-portkey-api-key":"<jwt>"})
+  aigw-token-pkce [token]   print a raw access token on stdout (cached, refreshed, or browser sign-in)
   aigw-token-pkce login     run interactive browser sign-in if not already cached/refreshable
   aigw-token-pkce logout    revoke refresh token at IdP (if advertised) and delete local cache
   aigw-token-pkce status    show cached token claims and expiry (never prints the token itself)
 
-Environment variables:
+Configuration:
+  Reads optional config.json next to this script (or path in AIGW_CONFIG).
+  Environment variables always take precedence over config.json.
+
+Environment / config.json keys:
   OIDC_ISSUER               issuer URL; endpoints come from $OIDC_ISSUER/.well-known/openid-configuration
   OIDC_CLIENT_ID            public OIDC application client ID
   OIDC_SCOPE                scopes to request (default: "openid profile offline_access")
+  AIGW_JWT_HEADER           JSON header key for `headers` mode (default: "x-portkey-api-key")
+  AIGW_PORTKEY_PROVIDER     optional x-portkey-provider header (omit if Block Inline Configurations is ON)
+  AIGW_PORTKEY_CONFIG       optional x-portkey-config header (omit if Block Inline Configurations is ON)
   AIGW_CALLBACK_PORTS       comma-separated loopback ports to try (default: "8126,8127,8128")
   AIGW_CALLBACK_PATH        callback path (default: "/callback")
-  AIGW_LOGIN_TIMEOUT        seconds to wait for browser sign-in (default: 120)
+  AIGW_LOGIN_TIMEOUT        seconds to wait for browser sign-in (default: 120; capped at 25 in `headers` mode)
   AIGW_HTTP_TIMEOUT         seconds per IdP HTTP request (default: 15)
   AIGW_REFRESH_MARGIN       renew when fewer than this many seconds remain (default: 60)
   AIGW_RETRY_WINDOW         re-run within this many seconds of serving -> force refresh (default: 5)
@@ -42,25 +50,56 @@ import webbrowser
 from datetime import datetime, timezone
 from pathlib import Path
 
-# --- Configuration ---
-LOG_FILE = os.environ.get("AIGW_TOKEN_LOG", "")
-ISSUER = os.environ.get("OIDC_ISSUER", "").strip()
-CLIENT_ID = os.environ.get("OIDC_CLIENT_ID", "").strip()
-SCOPE = os.environ.get("OIDC_SCOPE", "openid profile offline_access").strip()
+# --- Configuration (env vars override adjacent config.json) ---
+def _load_config_file() -> dict:
+    cfg_path = os.environ.get("AIGW_CONFIG", "").strip()
+    path = Path(os.path.expanduser(cfg_path)) if cfg_path else (Path(__file__).resolve().parent / "config.json")
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+_CFG = _load_config_file()
+
+
+def cfg_get(key: str, default: str = "") -> str:
+    val = os.environ.get(key)
+    if val is not None and val != "":
+        return val
+    cval = _CFG.get(key)
+    if cval is not None and str(cval) != "":
+        return str(cval)
+    return default
+
+
+LOG_FILE = os.path.expanduser(cfg_get("AIGW_TOKEN_LOG", ""))
+ISSUER = cfg_get("OIDC_ISSUER", "").strip()
+CLIENT_ID = cfg_get("OIDC_CLIENT_ID", "").strip()
+SCOPE = cfg_get("OIDC_SCOPE", "openid profile offline_access").strip()
+JWT_HEADER = cfg_get("AIGW_JWT_HEADER", "x-portkey-api-key").strip() or "x-portkey-api-key"
+PORTKEY_PROVIDER = cfg_get("AIGW_PORTKEY_PROVIDER", "").strip()
+PORTKEY_CONFIG = cfg_get("AIGW_PORTKEY_CONFIG", "").strip()
 CALLBACK_PORTS = [
     int(p.strip())
-    for p in os.environ.get("AIGW_CALLBACK_PORTS", "8126,8127,8128").split(",")
+    for p in cfg_get("AIGW_CALLBACK_PORTS", "8126,8127,8128").split(",")
     if p.strip()
 ]
-CALLBACK_PATH = os.environ.get("AIGW_CALLBACK_PATH", "/callback").strip() or "/callback"
-LOGIN_TIMEOUT = int(os.environ.get("AIGW_LOGIN_TIMEOUT", "120"))
-HTTP_TIMEOUT = int(os.environ.get("AIGW_HTTP_TIMEOUT", "15"))
-MARGIN = int(os.environ.get("AIGW_REFRESH_MARGIN", "60"))
-RETRY_WINDOW = int(os.environ.get("AIGW_RETRY_WINDOW", "5"))
-NO_BROWSER = os.environ.get("AIGW_NO_BROWSER", "0") == "1"
+CALLBACK_PATH = cfg_get("AIGW_CALLBACK_PATH", "/callback").strip() or "/callback"
+LOGIN_TIMEOUT = int(cfg_get("AIGW_LOGIN_TIMEOUT", "120"))
+HTTP_TIMEOUT = int(cfg_get("AIGW_HTTP_TIMEOUT", "15"))
+MARGIN = int(cfg_get("AIGW_REFRESH_MARGIN", "60"))
+RETRY_WINDOW = int(cfg_get("AIGW_RETRY_WINDOW", "5"))
+NO_BROWSER = cfg_get("AIGW_NO_BROWSER", "0") == "1"
 
 default_cache = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "aigw-token-pkce"
-CACHE_DIR = Path(os.environ.get("AIGW_TOKEN_CACHE") or default_cache)
+CACHE_DIR = Path(os.path.expanduser(cfg_get("AIGW_TOKEN_CACHE", ""))) if cfg_get("AIGW_TOKEN_CACHE", "") else default_cache
+
+FORBIDDEN_HEADERS = {"authorization", "host", "x-api-key"}
+FORBIDDEN_PREFIXES = ("if-", "anthropic-")
 
 
 def log(msg: str) -> None:
@@ -337,7 +376,7 @@ def interactive_login() -> str:
     return at
 
 
-def cmd_token() -> None:
+def _acquire_token() -> str:
     if SERVED_FILE.exists() and TOKENS_FILE.exists():
         elapsed = int(time.time()) - int(SERVED_FILE.stat().st_mtime)
         if elapsed < RETRY_WINDOW:
@@ -354,7 +393,27 @@ def cmd_token() -> None:
         at = refresh_token() or interactive_login()
 
     atomic_write(SERVED_FILE, "")
-    sys.stdout.write(at)
+    return at
+
+
+def cmd_token() -> None:
+    sys.stdout.write(_acquire_token())
+
+
+def cmd_headers() -> None:
+    global LOGIN_TIMEOUT
+    low = JWT_HEADER.lower()
+    if low in FORBIDDEN_HEADERS or any(low.startswith(p) for p in FORBIDDEN_PREFIXES):
+        fail(f"header '{JWT_HEADER}' is forbidden by customHeadersHelper")
+    # Keep interactive PKCE login under Claude Code's 30 s customHeadersHelper limit.
+    LOGIN_TIMEOUT = min(LOGIN_TIMEOUT, 25)
+    at = _acquire_token()
+    headers = {JWT_HEADER: at}
+    if PORTKEY_PROVIDER:
+        headers["x-portkey-provider"] = PORTKEY_PROVIDER
+    if PORTKEY_CONFIG:
+        headers["x-portkey-config"] = PORTKEY_CONFIG
+    sys.stdout.write(json.dumps(headers, separators=(",", ":")) + "\n")
 
 
 def cmd_login() -> None:
@@ -414,7 +473,9 @@ def cmd_status() -> None:
 
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else "token"
-    if cmd == "token":
+    if cmd == "headers":
+        cmd_headers()
+    elif cmd == "token":
         cmd_token()
     elif cmd == "login":
         cmd_login()
@@ -423,7 +484,7 @@ def main() -> None:
     elif cmd == "status":
         cmd_status()
     else:
-        print("usage: aigw-token-pkce [token|login|logout|status]", file=sys.stderr)
+        print("usage: aigw-token-pkce [headers|token|login|logout|status]", file=sys.stderr)
         sys.exit(2)
 
 
