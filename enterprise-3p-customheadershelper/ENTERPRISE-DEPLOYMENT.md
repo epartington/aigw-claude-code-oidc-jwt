@@ -28,7 +28,7 @@ v2.1.341+**) removes almost all endpoint operational overhead:
 |---|---|---|
 | **Endpoint (MDM)** | Read-only scripts in `/opt/aigw/bin` or `C:\Program Files\aigw\bin` + immutable `managed-settings.json` | Locks `ANTHROPIC_BASE_URL` and `customHeadersHelper` so users cannot redirect traffic or swap scripts |
 | **Prisma AIRS AI Gateway** *(primary boundary)* | **JWT Authentication** + **Block Inline Configurations = ON** + IdP claims (`portkey_workspace`, `portkey_oid` on SaaS) | Prevents guardrail bypass, workspace switching, or custom `x-portkey-provider` / `x-portkey-config` overrides |
-| **Identity Provider (IdP)** | **PKCE** ([../3p-auth-code-pkce/](../3p-auth-code-pkce/)) + Conditional Access (compliant device + phishing-resistant MFA) + short access token TTLs (50–60 min) | Blocks unmanaged devices and device-code phishing; ensures fast revocation on offboarding |
+| **Identity Provider (IdP)** | Bundled **PKCE** (`aigw-token-pkce*`; see [../AUTH-FLOWS.md](../AUTH-FLOWS.md)) + Conditional Access (compliant device + phishing-resistant MFA) + short access token TTLs (50–60 min) | Blocks unmanaged devices and device-code phishing; ensures fast revocation on offboarding |
 | **Network / SASE** *(optional hard boundary)* | Allow workstation inference egress only to your AI Gateway FQDN *(keep Anthropic's OAuth login host reachable for `claude login`)*; block direct `api.anthropic.com` / 3P endpoints | Prevents gateway bypass via alternate CLIs or manual environment overrides |
 
 > **Important `managed-settings.json` security note:** Claude Code attaches `customHeadersHelper` headers to all model
@@ -68,7 +68,9 @@ Deploy to `/Library/Application Support/ClaudeCode/managed-settings.json` (macOS
 
 ### Windows
 Deploy to `C:\Program Files\ClaudeCode\managed-settings.json` *(Claude Code runs `customHeadersHelper` via `cmd.exe`
-on Windows)*:
+on Windows—keep the escaped inner quotes `\"...\"` and double backslashes `\\` so the space in `Program Files` is
+handled cleanly; for per-user installs using `%LOCALAPPDATA%\aigw-token-pkce\bin`, see
+[settings.windows.example.json](settings.windows.example.json))*:
 
 ```json
 {
@@ -138,8 +140,14 @@ on Windows)*:
    $binDir = 'C:\Program Files\aigw\bin'
    $ccDir  = 'C:\Program Files\ClaudeCode'
    New-Item -ItemType Directory -Force $binDir, $ccDir | Out-Null
-   Copy-Item "$PSScriptRoot\*.ps1", "$PSScriptRoot\*.cmd" $binDir -Force
-   Copy-Item "$PSScriptRoot\managed-settings.json" "$ccDir\managed-settings.json" -Force
+   $files = @(
+     'aigw-token-pkce.ps1', 'aigw-token-pkce.cmd',
+     'tok.ps1', 'tok.cmd',
+     'aigw-headers.ps1', 'aigw-headers.cmd',
+     'run-headers.ps1', 'run-headers.cmd'
+   )
+   foreach ($f in $files) { Copy-Item (Join-Path $PSScriptRoot $f) $binDir -Force }
+   Copy-Item (Join-Path $PSScriptRoot 'managed-settings.json') (Join-Path $ccDir 'managed-settings.json') -Force
    ```
    *(Default `C:\Program Files\` NTFS ACLs grant `Administrators:F`, `SYSTEM:F`, `Users:RX` — read-only for standard
    users.)*

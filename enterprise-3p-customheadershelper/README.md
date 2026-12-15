@@ -102,8 +102,9 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
    /usr/local/bin/run-headers
    # {"x-portkey-api-key":"eyJ..."}
    ```
-3. Copy [settings.example.json](settings.example.json) into `~/.claude/settings.json` (or MDM `managed-settings.json`)
-   and fill in `ANTHROPIC_BASE_URL` *(for per-user installs in `~/.local/bin`, set `"customHeadersHelper": "$HOME/.local/bin/run-headers"`)*:
+3. Copy [settings.example.json](settings.example.json) into `~/.claude/settings.json` and fill in `ANTHROPIC_BASE_URL`
+   *(for per-user `~/.local/bin`, set `"customHeadersHelper": "$HOME/.local/bin/run-headers"`; for MDM fleet rollout
+   using `/opt/aigw/bin` + `managed-settings.json`, see [ENTERPRISE-DEPLOYMENT.md](ENTERPRISE-DEPLOYMENT.md))*:
    - **Scope note:** `customHeadersHelper` is **User or Managed scope only**—Claude Code ignores it in `.claude/settings.json`
      and `.claude/settings.local.json`. For isolated testing, use `CLAUDE_CONFIG_DIR=/tmp/claude-test` with
      `settings.json` inside that directory.
@@ -124,13 +125,16 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
    & "$env:LOCALAPPDATA\aigw-token-pkce\bin\run-headers.cmd"
    # {"x-portkey-api-key":"eyJ..."}
    ```
-3. Copy [settings.windows.example.json](settings.windows.example.json) into `%USERPROFILE%\.claude\settings.json` (or
-   MDM `C:\Program Files\ClaudeCode\managed-settings.json`) and fill in `ANTHROPIC_BASE_URL`.
+3. Copy [settings.windows.example.json](settings.windows.example.json) into `%USERPROFILE%\.claude\settings.json` and
+   fill in `ANTHROPIC_BASE_URL` *(for MDM fleet rollout using `C:\Program Files\aigw\bin` +
+   `C:\Program Files\ClaudeCode\managed-settings.json`, see [ENTERPRISE-DEPLOYMENT.md](ENTERPRISE-DEPLOYMENT.md))*.
    - **Scope note:** `customHeadersHelper` is **User or Managed scope only**—Claude Code ignores it in project
      `.claude\settings.json` or `.claude\settings.local.json`. For isolated testing without touching your main profile,
      set `$env:CLAUDE_CONFIG_DIR = "$env:TEMP\claude-test"` and place `settings.json` inside that folder.
-   - **Shell note:** On Windows, `customHeadersHelper` executes via `cmd.exe` (like `apiKeyHelper`), so
-     `"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\run-headers.cmd"` expands automatically per user.
+   - **Shell & quoting note:** On Windows, `customHeadersHelper` executes via `cmd.exe` (like `apiKeyHelper`), so keep
+     the escaped inner quotes and double backslashes in JSON so spaces in paths or usernames work reliably:
+     - Per-user: `"customHeadersHelper": "\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\run-headers.cmd\""`
+     - MDM fleet: `"customHeadersHelper": "\"C:\\Program Files\\aigw\\bin\\run-headers.cmd\""`
 
 ### Mode & Routing Options
 - **Anthropic Enterprise per-seat users:** Do **NOT** set `apiKeyHelper`, `ANTHROPIC_API_KEY`, or
@@ -163,7 +167,7 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `AIGW_TOKEN_HELPER` | Path to your configured `tok` / `tok.cmd` (or `aigw-token-pkce` / `aigw-token`) | *(required)* |
+| `AIGW_TOKEN_HELPER` | Path to your configured `tok` / `tok.cmd` (or `aigw-token-pkce` / `aigw-token`) | `$D/tok` / `$D\tok.cmd` via `run-headers*` *(required if calling `aigw-headers*` directly)* |
 | `AIGW_JWT_HEADER` | JSON header key for the IdP JWT (cannot be `Authorization`, `Host`, `x-api-key`, `If-*`, or `anthropic-*`) | `x-portkey-api-key` |
 | `AIGW_PORTKEY_PROVIDER` | Optional `x-portkey-provider` header (`anthropic` or `@<provider_name>`) | *(unset)* |
 | `AIGW_PORTKEY_CONFIG` | Optional `x-portkey-config` header | *(unset)* |
