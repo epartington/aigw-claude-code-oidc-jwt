@@ -14,9 +14,10 @@
 > On Claude Code **< v2.1.341**? Use **[../enterprise-proxy/](../enterprise-proxy/)** or
 > **[../enterprise-hooks/](../enterprise-hooks/)**.
 
-Zero external dependencies: **Python 3 stdlib** on macOS/Linux; **native PowerShell 5.1/7+** on Windows. Reuses your
-existing token helper from **[../3p-auth-code-pkce/](../3p-auth-code-pkce/)** (recommended) or
-**[../3p-device-flow/](../3p-device-flow/)**.
+**100% self-contained** with zero external dependencies (**Python 3 stdlib** on macOS/Linux; **native PowerShell
+5.1/7+** on Windows). Includes the full OAuth 2.0 Authorization Code + PKCE (`127.0.0.1` callback) token helper
+(`aigw-token-pkce*` + `tok*`) alongside the `customHeadersHelper` wrapper (`aigw-headers*` + `run-headers*`)—no other
+folder is required. *(Need RFC 8628 Device Flow instead of PKCE? Point `AIGW_TOKEN_HELPER` at `../3p-device-flow/tok`.)*
 
 ## How it works
 
@@ -54,9 +55,12 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 
 | File | What it is |
 |---|---|
-| `aigw-headers` | macOS/Linux helper (Python 3 stdlib only): runs `AIGW_TOKEN_HELPER` and prints `{"x-portkey-api-key":"<jwt>"}`. |
-| `aigw-headers.ps1` / `aigw-headers.cmd` | Native Windows helper (PowerShell 5.1 / 7+) and `.cmd` shim. |
-| `run-headers` / `run-headers.ps1` / `run-headers.cmd` | Optional wrappers setting `AIGW_TOKEN_HELPER` (and optional `AIGW_PORTKEY_PROVIDER`) so `settings.json` stays short. |
+| `aigw-token-pkce` | macOS/Linux OAuth 2.0 Authorization Code + PKCE token helper (Python 3 stdlib only, `127.0.0.1:8126–8128/callback`). |
+| `aigw-token-pkce.ps1` / `aigw-token-pkce.cmd` | Native Windows PKCE token helper (PowerShell 5.1/7+, `System.Net.HttpListener`) and `.cmd` shim. |
+| `tok` / `tok.ps1` / `tok.cmd` | IdP config wrapper (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_SCOPE`) for `login` / `status` / `logout` / `token`. Stores token cache in per-user XDG / `%LOCALAPPDATA%` so it works from read-only MDM directories. |
+| `aigw-headers` | macOS/Linux `customHeadersHelper` (Python 3 stdlib only): runs `AIGW_TOKEN_HELPER` and prints `{"x-portkey-api-key":"<jwt>"}`. |
+| `aigw-headers.ps1` / `aigw-headers.cmd` | Native Windows `customHeadersHelper` (PowerShell 5.1/7+) and `.cmd` shim. |
+| `run-headers` / `run-headers.ps1` / `run-headers.cmd` | Entry-point wrappers that auto-resolve `tok` / `tok.cmd` from the same folder (zero path edits across per-user or MDM installs). |
 | `passthrough-config.example.json` | Example Prisma AIRS / Portkey gateway routing config forwarding `authorization` and `anthropic-beta` to Anthropic. |
 | `settings.example.json` | macOS/Linux Claude Code settings template (`customHeadersHelper` + `ANTHROPIC_BASE_URL`; **no `apiKeyHelper`**). |
 | `settings.windows.example.json` | Windows Claude Code settings template (uses `%LOCALAPPDATA%\aigw-token-pkce\bin\run-headers.cmd` via `cmd.exe`). |
@@ -65,9 +69,18 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 ## 1. Prerequisites
 
 1. **Claude Code v2.1.341 or later** (`claude --version`).
-2. **Gateway & IdP JWT setup:** Complete the shared gateway setup in **[../README.md](../README.md)** and configure a
-   working token helper in **[../3p-auth-code-pkce/](../3p-auth-code-pkce/)** (recommended for desktops) or
-   **[../3p-device-flow/](../3p-device-flow/)**. Verify `tok login` and `tok status` return a valid JWT first.
+2. **Gateway & IdP OIDC app setup:** Complete the shared Strata Cloud Manager gateway setup in
+   **[../README.md](../README.md)** and register a public OIDC app in your IdP with redirect URIs
+   `http://127.0.0.1:8126/callback`, `http://127.0.0.1:8127/callback`, `http://127.0.0.1:8128/callback` (full per-IdP
+   click-by-click setup steps are also in [../3p-auth-code-pkce/README.md](../3p-auth-code-pkce/README.md)):
+
+   | IdP | `OIDC_ISSUER` | `OIDC_SCOPE` | Recommended `TTL_MS` |
+   |---|---|---|---|
+   | **Microsoft Entra ID** | `https://login.microsoftonline.com/<tenant-id>/v2.0` | `openid profile offline_access api://<client-id>/completions.write` | `3000000` (~50 min) |
+   | **Okta** | `https://<your-okta-domain>/oauth2/default` | `openid profile offline_access` | `600000` (10 min) |
+   | **PingOne** | `https://auth.pingone.com/<environment-id>/as` | `openid profile completions.write` | `3000000` (~50 min) |
+   | **Idira (CyberArk)** | `https://<your-tenant>.id.cyberark.cloud/<app-id>/` | `openid profile completions.write` | `600000` (10 min) |
+
 3. **Gateway passthrough config:** In Strata Cloud Manager, create a routing config using
    [passthrough-config.example.json](passthrough-config.example.json) and set it as your workspace's **User API Key
    Configuration**.
@@ -77,15 +90,15 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 ## 2. Install & Configure
 
 ### macOS / Linux
-1. Install `aigw-headers` and `run-headers` into the same directory as your configured `tok` wrapper (e.g.
-   `/usr/local/bin`, `~/.local/bin` per-user, or `/opt/aigw/bin` for MDM). `run-headers` defaults `AIGW_TOKEN_HELPER`
-   to `$D/tok` in the same folder:
+1. Edit `tok` with your `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_SCOPE`, then install all four scripts into
+   `/usr/local/bin` (or `~/.local/bin` per-user, or `/opt/aigw/bin` for MDM):
    ```bash
-   install -m 755 aigw-headers /usr/local/bin/aigw-headers
-   install -m 755 run-headers /usr/local/bin/run-headers
+   install -m 755 aigw-token-pkce tok aigw-headers run-headers /usr/local/bin/
    ```
-2. Verify it prints valid JSON:
+2. Sign in once and verify `run-headers` prints valid JSON:
    ```bash
+   /usr/local/bin/tok login
+   /usr/local/bin/tok status
    /usr/local/bin/run-headers
    # {"x-portkey-api-key":"eyJ..."}
    ```
@@ -96,15 +109,18 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
      `settings.json` inside that directory.
 
 ### Windows (native PowerShell)
-1. Copy the scripts into the same `%LOCALAPPDATA%\aigw-token-pkce\bin` folder as your PKCE token helper (or
-   `C:\Program Files\aigw\bin` for MDM) and confirm `AIGW_TOKEN_HELPER` in `run-headers.ps1`:
+1. Edit `tok.ps1` with your `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_SCOPE`, then copy all eight scripts into
+   `%LOCALAPPDATA%\aigw-token-pkce\bin` (or `C:\Program Files\aigw\bin` for MDM—`run-headers.ps1` auto-resolves
+   `tok.cmd` from the same folder):
    ```powershell
    $dest = "$env:LOCALAPPDATA\aigw-token-pkce\bin"
    New-Item -ItemType Directory -Force $dest | Out-Null
-   Copy-Item aigw-headers.ps1, aigw-headers.cmd, run-headers.ps1, run-headers.cmd $dest
+   Copy-Item aigw-token-pkce.ps1, aigw-token-pkce.cmd, tok.ps1, tok.cmd, aigw-headers.ps1, aigw-headers.cmd, run-headers.ps1, run-headers.cmd $dest
    ```
-2. Verify it prints valid JSON:
+2. Sign in once and verify `run-headers.cmd` prints valid JSON:
    ```powershell
+   & "$env:LOCALAPPDATA\aigw-token-pkce\bin\tok.cmd" login
+   & "$env:LOCALAPPDATA\aigw-token-pkce\bin\tok.cmd" status
    & "$env:LOCALAPPDATA\aigw-token-pkce\bin\run-headers.cmd"
    # {"x-portkey-api-key":"eyJ..."}
    ```

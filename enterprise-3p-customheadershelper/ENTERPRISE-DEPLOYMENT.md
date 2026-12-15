@@ -94,14 +94,14 @@ on Windows)*:
 
 ### macOS — Jamf Pro / Kandji / Mosyle (`.pkg`)
 
-1. **Stage payload directory (`pkgroot/`):**
+1. **Stage payload directory (`pkgroot/`)** — all 4 scripts come directly from `enterprise-3p-customheadershelper/`:
    ```text
    pkgroot/
    ├── opt/aigw/bin/
-   │   ├── aigw-token-pkce       (0755, from 3p-auth-code-pkce/)
-   │   ├── tok                   (0755, preconfigured with OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_SCOPE)
-   │   ├── aigw-headers          (0755, from enterprise-3p-customheadershelper/)
-   │   └── run-headers           (0755, defaults AIGW_TOKEN_HELPER to $D/tok)
+   │   ├── aigw-token-pkce       (0755)
+   │   ├── tok                   (0755, preconfigured with OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_SCOPE; caches in per-user XDG cache)
+   │   ├── aigw-headers          (0755)
+   │   └── run-headers           (0755, auto-resolves $D/tok)
    └── Library/Application Support/ClaudeCode/
        └── managed-settings.json (0644)
    ```
@@ -120,10 +120,9 @@ on Windows)*:
 
 ### Windows — Microsoft Intune / SCCM (`.intunewin`)
 
-1. **Stage payload directory (`winroot/`):**
-   - From `3p-auth-code-pkce/`: `aigw-token-pkce.ps1`, `aigw-token-pkce.cmd`, configured `tok.ps1`, `tok.cmd`
-   - From `enterprise-3p-customheadershelper/`: `aigw-headers.ps1`, `aigw-headers.cmd`, `run-headers.ps1` (with
-     `$env:AIGW_TOKEN_HELPER = 'C:\Program Files\aigw\bin\tok.cmd'`), `run-headers.cmd`
+1. **Stage payload directory (`winroot/`)** — all 8 scripts come directly from `enterprise-3p-customheadershelper/`:
+   - `aigw-token-pkce.ps1`, `aigw-token-pkce.cmd`, configured `tok.ps1` *(caches in per-user `%LOCALAPPDATA%\aigw-token-pkce`)*, `tok.cmd`
+   - `aigw-headers.ps1`, `aigw-headers.cmd`, `run-headers.ps1` *(auto-resolves `tok.cmd` in the same folder — no path edit needed)*, `run-headers.cmd`
    - `managed-settings.json`
 2. **Code-sign `.ps1` scripts (recommended for hardened endpoints):**
    ```powershell
