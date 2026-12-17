@@ -32,8 +32,8 @@ Environment / config.json keys:
   OIDC_CLIENT_ID            public OIDC application client ID
   OIDC_SCOPE                scopes to request (default: "openid profile offline_access")
   AIGW_JWT_HEADER           JSON header key for `headers` mode (default: "x-portkey-api-key")
-  AIGW_PORTKEY_PROVIDER     optional x-portkey-provider header (omit if Block Inline Configurations is ON)
-  AIGW_PORTKEY_CONFIG       optional x-portkey-config header (omit if Block Inline Configurations is ON)
+  AIGW_PROVIDER             optional x-portkey-provider header (omit if Block Inline Configurations is ON)
+  AIGW_GATEWAY_CONFIG       optional x-portkey-config header (omit if Block Inline Configurations is ON)
   AIGW_CALLBACK_PORTS       comma-separated loopback ports to try (default: "8126,8127,8128")
   AIGW_CALLBACK_PATH        callback path (default: "/callback")
   AIGW_LOGIN_TIMEOUT        seconds to wait for browser sign-in (default: 120; capped at 25 in `headers` mode)
@@ -119,8 +119,8 @@ ISSUER = cfg_get("OIDC_ISSUER", "").strip()
 CLIENT_ID = cfg_get("OIDC_CLIENT_ID", "").strip()
 SCOPE = cfg_get("OIDC_SCOPE", "openid profile offline_access").strip()
 JWT_HEADER = cfg_get("AIGW_JWT_HEADER", "x-portkey-api-key").strip() or "x-portkey-api-key"
-PORTKEY_PROVIDER = cfg_get("AIGW_PORTKEY_PROVIDER", "").strip()
-PORTKEY_CONFIG = cfg_get("AIGW_PORTKEY_CONFIG", "").strip()
+AIGW_PROVIDER = cfg_get("AIGW_PROVIDER", "").strip()
+AIGW_GATEWAY_CONFIG = cfg_get("AIGW_GATEWAY_CONFIG", "").strip()
 CALLBACK_PORTS = [
     int(p.strip())
     for p in cfg_get("AIGW_CALLBACK_PORTS", "8126,8127,8128").split(",")
@@ -453,10 +453,10 @@ def cmd_headers() -> None:
     LOGIN_TIMEOUT = min(LOGIN_TIMEOUT, 25)
     at = _acquire_token()
     headers = {JWT_HEADER: at}
-    if PORTKEY_PROVIDER:
-        headers["x-portkey-provider"] = PORTKEY_PROVIDER
-    if PORTKEY_CONFIG:
-        headers["x-portkey-config"] = PORTKEY_CONFIG
+    if AIGW_PROVIDER:
+        headers["x-portkey-provider"] = AIGW_PROVIDER
+    if AIGW_GATEWAY_CONFIG:
+        headers["x-portkey-config"] = AIGW_GATEWAY_CONFIG
     sys.stdout.write(json.dumps(headers, separators=(",", ":")) + "\n")
 
 
@@ -464,10 +464,10 @@ def cmd_desktop() -> None:
     at = _acquire_token()
     out: dict = {"token": at}
     extra_headers: dict[str, str] = {}
-    if PORTKEY_PROVIDER:
-        extra_headers["x-portkey-provider"] = PORTKEY_PROVIDER
-    if PORTKEY_CONFIG:
-        extra_headers["x-portkey-config"] = PORTKEY_CONFIG
+    if AIGW_PROVIDER:
+        extra_headers["x-portkey-provider"] = AIGW_PROVIDER
+    if AIGW_GATEWAY_CONFIG:
+        extra_headers["x-portkey-config"] = AIGW_GATEWAY_CONFIG
     if extra_headers:
         out["headers"] = extra_headers
     sys.stdout.write(json.dumps(out, separators=(",", ":")) + "\n")

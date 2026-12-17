@@ -28,8 +28,8 @@
     OIDC_CLIENT_ID            public OIDC application client ID
     OIDC_SCOPE                scopes to request (default: "openid profile offline_access")
     AIGW_JWT_HEADER           JSON header key for `headers` mode (default: "x-portkey-api-key")
-    AIGW_PORTKEY_PROVIDER     optional x-portkey-provider header (omit if Block Inline Configurations is ON)
-    AIGW_PORTKEY_CONFIG       optional x-portkey-config header (omit if Block Inline Configurations is ON)
+    AIGW_PROVIDER             optional x-portkey-provider header (omit if Block Inline Configurations is ON)
+    AIGW_GATEWAY_CONFIG       optional x-portkey-config header (omit if Block Inline Configurations is ON)
     AIGW_CALLBACK_PORTS       comma-separated loopback ports to try (default: "8126,8127,8128")
     AIGW_CALLBACK_PATH        callback path (default: "/callback")
     AIGW_LOGIN_TIMEOUT        seconds to wait for browser sign-in (default: 120; capped at 25 in `headers` mode)
@@ -273,8 +273,8 @@ if ([string]::IsNullOrWhiteSpace($script:ClientId)) { Fail 'set OIDC_CLIENT_ID (
 $script:Scope = (Get-Cfg 'OIDC_SCOPE' 'openid profile offline_access').Trim()
 $script:JwtHeader = (Get-Cfg 'AIGW_JWT_HEADER' 'x-portkey-api-key').Trim()
 if ([string]::IsNullOrWhiteSpace($script:JwtHeader)) { $script:JwtHeader = 'x-portkey-api-key' }
-$script:PortkeyProvider = (Get-Cfg 'AIGW_PORTKEY_PROVIDER' '').Trim()
-$script:PortkeyConfig = (Get-Cfg 'AIGW_PORTKEY_CONFIG' '').Trim()
+$script:AigwProvider = (Get-Cfg 'AIGW_PROVIDER' '').Trim()
+$script:AigwGatewayConfig = (Get-Cfg 'AIGW_GATEWAY_CONFIG' '').Trim()
 
 $portsRaw = Get-Cfg 'AIGW_CALLBACK_PORTS' '8126,8127,8128'
 $script:CallbackPorts = @($portsRaw.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' } | ForEach-Object { [int]$_ })
@@ -588,11 +588,11 @@ function Invoke-CmdHeaders {
   $at = Get-AccessToken
   $headers = [ordered]@{}
   $headers[$script:JwtHeader] = $at
-  if (-not [string]::IsNullOrWhiteSpace($script:PortkeyProvider)) {
-    $headers['x-portkey-provider'] = $script:PortkeyProvider
+  if (-not [string]::IsNullOrWhiteSpace($script:AigwProvider)) {
+    $headers['x-portkey-provider'] = $script:AigwProvider
   }
-  if (-not [string]::IsNullOrWhiteSpace($script:PortkeyConfig)) {
-    $headers['x-portkey-config'] = $script:PortkeyConfig
+  if (-not [string]::IsNullOrWhiteSpace($script:AigwGatewayConfig)) {
+    $headers['x-portkey-config'] = $script:AigwGatewayConfig
   }
   [Console]::Out.WriteLine(($headers | ConvertTo-Json -Compress))
 }
@@ -601,11 +601,11 @@ function Invoke-CmdDesktop {
   $at = Get-AccessToken
   $out = [ordered]@{ token = $at }
   $extra = [ordered]@{}
-  if (-not [string]::IsNullOrWhiteSpace($script:PortkeyProvider)) {
-    $extra['x-portkey-provider'] = $script:PortkeyProvider
+  if (-not [string]::IsNullOrWhiteSpace($script:AigwProvider)) {
+    $extra['x-portkey-provider'] = $script:AigwProvider
   }
-  if (-not [string]::IsNullOrWhiteSpace($script:PortkeyConfig)) {
-    $extra['x-portkey-config'] = $script:PortkeyConfig
+  if (-not [string]::IsNullOrWhiteSpace($script:AigwGatewayConfig)) {
+    $extra['x-portkey-config'] = $script:AigwGatewayConfig
   }
   if ($extra.Count -gt 0) {
     $out['headers'] = $extra

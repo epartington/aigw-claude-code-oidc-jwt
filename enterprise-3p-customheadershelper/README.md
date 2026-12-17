@@ -57,7 +57,7 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 | `aigw-token-pkce` | macOS/Linux all-in-one PKCE helper (Python 3 stdlib, direct `#!/usr/bin/python3` shebang): `headers`, `desktop`, `token`, `login`, `status`, `logout`, optional `--config <path>`. |
 | `aigw-token-pkce.ps1` / `aigw-token-pkce.cmd` | Native Windows all-in-one PKCE helper (PowerShell 5.1/7+, `System.Net.HttpListener`) and `.cmd` shim. |
 | `config.example.json` | Shared OS-agnostic IdP config template (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_SCOPE`, `AIGW_JWT_HEADER`). Copy to `config.json` alongside the script. |
-| `passthrough-config.example.json` | Example Prisma AIRS / Portkey gateway routing config forwarding `authorization` and `anthropic-beta` to Anthropic. |
+| `passthrough-config.example.json` | Example Prisma AIRS AI Gateway routing config forwarding `authorization` and `anthropic-beta` to Anthropic. |
 | `settings.example.json` | macOS/Linux Claude Code settings template (`customHeadersHelper` + `ANTHROPIC_BASE_URL`; **no `apiKeyHelper`**). |
 | `settings.windows.example.json` | Windows Claude Code settings template (uses `"\"%LOCALAPPDATA%\\aigw-token-pkce\\bin\\aigw-token-pkce.cmd\" headers"` via `cmd.exe`). |
 | `ENTERPRISE-DEPLOYMENT.md` | Fleet & MDM rollout guide (Jamf/Kandji `.pkg`, Intune `.intunewin`, `managed-settings.json`, ACLs, single-script code signing, phased rollout). |
@@ -143,10 +143,10 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
   `env` so Claude Code skips `/login`—the gateway still validates `x-portkey-api-key` and injects its own Bedrock /
   Vertex / Foundry credentials upstream.
 - **Selecting provider / config (`x-portkey-provider` / `x-portkey-config`):**
-  - If **Block Inline Configurations** is **ON** in Strata Cloud Manager (recommended), leave `AIGW_PORTKEY_PROVIDER`
-    and `AIGW_PORTKEY_CONFIG` unset—the gateway applies the workspace's **User API Key Configuration** automatically.
-  - If **Block Inline Configurations** is **OFF**, add `"AIGW_PORTKEY_PROVIDER": "anthropic"` (or `"@<provider_name>"`
-    for a 3P catalog provider, or `"AIGW_PORTKEY_CONFIG": "<config-id>"`) to `config.json` (or `env`).
+  - If **Block Inline Configurations** is **ON** in Strata Cloud Manager (recommended), leave `AIGW_PROVIDER`
+    and `AIGW_GATEWAY_CONFIG` unset—the gateway applies the workspace's **User API Key Configuration** automatically.
+  - If **Block Inline Configurations** is **OFF**, add `"AIGW_PROVIDER": "anthropic"` (or `"@<provider_name>"`
+    for a 3P catalog provider, or `"AIGW_GATEWAY_CONFIG": "<config-id>"`) to `config.json` (or `env`).
 - **Do NOT also set `ANTHROPIC_CUSTOM_HEADERS` in `managed-settings.json`** if you rely on user-level
   `customHeadersHelper` (Claude Code ignores user-level `customHeadersHelper` when managed settings define
   `ANTHROPIC_CUSTOM_HEADERS`).
@@ -170,7 +170,7 @@ with zero changes to CLI behavior:
 
 - **Default (no args) → bare token:** Prints only `<idp-jwt>` on stdout (logs to stderr).
 - **`desktop` subcommand → JSON token + headers:** Prints `{"token":"<idp-jwt>","headers":{...}}` when
-  `AIGW_PORTKEY_PROVIDER` or `AIGW_PORTKEY_CONFIG` is configured (or `{"token":"<idp-jwt>"}` otherwise).
+  `AIGW_PROVIDER` or `AIGW_GATEWAY_CONFIG` is configured (or `{"token":"<idp-jwt>"}` otherwise).
 - **`CLAUDE_HELPER_CONTEXT` aware:** Allows interactive browser sign-in only when `CLAUDE_HELPER_CONTEXT` is unset
   (CLI) or `interactive`; for `mid-session-refresh`, `scheduled-task`, `setup-test`, and `background`, attempts silent
   cache/refresh only and exits `1` rather than blocking on browser input.
@@ -207,8 +207,8 @@ Environment variables always override `config.json` (set `AIGW_CONFIG` to load a
 | `OIDC_CLIENT_ID` | Public OIDC application client ID | *(required)* |
 | `OIDC_SCOPE` | OAuth scopes to request | `openid profile offline_access` |
 | `AIGW_JWT_HEADER` | JSON header key for `headers` mode (cannot be `Authorization`, `Host`, `x-api-key`, `If-*`, or `anthropic-*`) | `x-portkey-api-key` |
-| `AIGW_PORTKEY_PROVIDER` | Optional `x-portkey-provider` header (`anthropic` or `@<provider_name>`) | *(unset)* |
-| `AIGW_PORTKEY_CONFIG` | Optional `x-portkey-config` header | *(unset)* |
+| `AIGW_PROVIDER` | Optional `x-portkey-provider` header (`anthropic` or `@<provider_name>`) | *(unset)* |
+| `AIGW_GATEWAY_CONFIG` | Optional `x-portkey-config` header | *(unset)* |
 | `AIGW_LOGIN_TIMEOUT` | Seconds to wait for browser sign-in (`headers` mode caps at `25` s) | `120` |
 | `AIGW_REFRESH_MARGIN` | Renew cached JWT when fewer than N seconds remain | `60` |
 | `AIGW_TOKEN_CACHE` | Per-user cache directory | `~/.cache/aigw-token-pkce` / `%LOCALAPPDATA%\aigw-token-pkce` |
