@@ -1,19 +1,31 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """aigw-token-pkce: print a short-lived IdP JWT for the Prisma AIRS AI Gateway.
 
 Uses OAuth 2.0 Authorization Code + PKCE (S256) with a temporary 127.0.0.1 callback.
 Zero external dependencies (Python 3 standard library only).
 
+Compatible with:
+  - Claude Code CLI customHeadersHelper (`aigw-token-pkce headers`)
+  - Claude Code CLI apiKeyHelper (`aigw-token-pkce` / `aigw-token-pkce token`)
+  - Claude Desktop on 3P inferenceCredentialHelper (`aigw-token-pkce` bare token, or `aigw-token-pkce desktop` JSON)
+  - Enterprise Admin Console managed Helper script (direct #!/usr/bin/python3 shebang)
+
 Commands:
   aigw-token-pkce headers   print JSON headers for Claude Code customHeadersHelper ({"x-portkey-api-key":"<jwt>"})
+  aigw-token-pkce desktop   print JSON for Claude Desktop inferenceCredentialHelper ({"token":"<jwt>","headers":{...}})
   aigw-token-pkce [token]   print a raw access token on stdout (cached, refreshed, or browser sign-in)
   aigw-token-pkce login     run interactive browser sign-in if not already cached/refreshable
   aigw-token-pkce logout    revoke refresh token at IdP (if advertised) and delete local cache
   aigw-token-pkce status    show cached token claims and expiry (never prints the token itself)
 
+Options:
+  --config <path>           full path to a JSON config file (default: adjacent config.json or AIGW_CONFIG)
+
 Configuration:
-  Reads optional config.json next to this script (or path in AIGW_CONFIG).
+  Reads optional config.json next to this script (or --config / AIGW_CONFIG).
   Environment variables always take precedence over config.json.
+  Honors CLAUDE_HELPER_CONTEXT: skips interactive browser login for non-interactive contexts
+  (mid-session-refresh, scheduled-task, setup-test, background).
 
 Environment / config.json keys:
   OIDC_ISSUER               issuer URL; endpoints come from $OIDC_ISSUER/.well-known/openid-configuration
@@ -33,6 +45,8 @@ Environment / config.json keys:
   AIGW_NO_BROWSER           1 = print URL to stderr instead of auto-opening browser
 """
 
+from __future__ import annotations
+
 import base64
 import hashlib
 import hmac
@@ -50,9 +64,33 @@ import webbrowser
 from datetime import datetime, timezone
 from pathlib import Path
 
-# --- Configuration (env vars override adjacent config.json) ---
+# --- CLI args & Configuration (env vars override --config / AIGW_CONFIG / adjacent config.json) ---
+def _parse_cli_args(argv: list[str]) -> tuple[str, str]:
+    cmd = "token"
+    cfg_arg = ""
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--config" and i + 1 < len(argv):
+            cfg_arg = argv[i + 1]
+            i += 2
+        elif a.startswith("--config="):
+            cfg_arg = a.split("=", 1)[1]
+            i += 1
+        elif not a.startswith("-"):
+            cmd = a
+            i += 1
+        else:
+            sys.stderr.write("usage: aigw-token-pkce [headers|desktop|token|login|logout|status] [--config <path>]\n")
+            sys.exit(2)
+    return cmd, cfg_arg
+
+
+CLI_CMD, CLI_CONFIG_ARG = _parse_cli_args(sys.argv[1:])
+
+
 def _load_config_file() -> dict:
-    cfg_path = os.environ.get("AIGW_CONFIG", "").strip()
+    cfg_path = CLI_CONFIG_ARG.strip() or os.environ.get("AIGW_CONFIG", "").strip()
     path = Path(os.path.expanduser(cfg_path)) if cfg_path else (Path(__file__).resolve().parent / "config.json")
     if not path.is_file():
         return {}
@@ -100,6 +138,8 @@ CACHE_DIR = Path(os.path.expanduser(cfg_get("AIGW_TOKEN_CACHE", ""))) if cfg_get
 
 FORBIDDEN_HEADERS = {"authorization", "host", "x-api-key"}
 FORBIDDEN_PREFIXES = ("if-", "anthropic-")
+HELPER_CONTEXT = os.environ.get("CLAUDE_HELPER_CONTEXT", "").strip()
+ALLOW_INTERACTIVE = HELPER_CONTEXT in ("", "interactive")
 
 
 def log(msg: str) -> None:
@@ -390,7 +430,11 @@ def _acquire_token() -> str:
     if at:
         log("cached")
     else:
-        at = refresh_token() or interactive_login()
+        at = refresh_token()
+        if not at:
+            if not ALLOW_INTERACTIVE:
+                die(f"silent token refresh failed in CLAUDE_HELPER_CONTEXT={HELPER_CONTEXT}; sign in interactively")
+            at = interactive_login()
 
     atomic_write(SERVED_FILE, "")
     return at
@@ -404,7 +448,7 @@ def cmd_headers() -> None:
     global LOGIN_TIMEOUT
     low = JWT_HEADER.lower()
     if low in FORBIDDEN_HEADERS or any(low.startswith(p) for p in FORBIDDEN_PREFIXES):
-        fail(f"header '{JWT_HEADER}' is forbidden by customHeadersHelper")
+        die(f"header '{JWT_HEADER}' is forbidden by customHeadersHelper")
     # Keep interactive PKCE login under Claude Code's 30 s customHeadersHelper limit.
     LOGIN_TIMEOUT = min(LOGIN_TIMEOUT, 25)
     at = _acquire_token()
@@ -414,6 +458,19 @@ def cmd_headers() -> None:
     if PORTKEY_CONFIG:
         headers["x-portkey-config"] = PORTKEY_CONFIG
     sys.stdout.write(json.dumps(headers, separators=(",", ":")) + "\n")
+
+
+def cmd_desktop() -> None:
+    at = _acquire_token()
+    out: dict = {"token": at}
+    extra_headers: dict[str, str] = {}
+    if PORTKEY_PROVIDER:
+        extra_headers["x-portkey-provider"] = PORTKEY_PROVIDER
+    if PORTKEY_CONFIG:
+        extra_headers["x-portkey-config"] = PORTKEY_CONFIG
+    if extra_headers:
+        out["headers"] = extra_headers
+    sys.stdout.write(json.dumps(out, separators=(",", ":")) + "\n")
 
 
 def cmd_login() -> None:
@@ -472,9 +529,11 @@ def cmd_status() -> None:
 
 
 def main() -> None:
-    cmd = sys.argv[1] if len(sys.argv) > 1 else "token"
+    cmd = CLI_CMD
     if cmd == "headers":
         cmd_headers()
+    elif cmd == "desktop":
+        cmd_desktop()
     elif cmd == "token":
         cmd_token()
     elif cmd == "login":
@@ -484,7 +543,7 @@ def main() -> None:
     elif cmd == "status":
         cmd_status()
     else:
-        print("usage: aigw-token-pkce [headers|token|login|logout|status]", file=sys.stderr)
+        print("usage: aigw-token-pkce [headers|desktop|token|login|logout|status] [--config <path>]", file=sys.stderr)
         sys.exit(2)
 
 

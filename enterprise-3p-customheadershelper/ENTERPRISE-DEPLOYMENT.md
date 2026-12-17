@@ -108,6 +108,26 @@ handled cleanly; for per-user installs using `%LOCALAPPDATA%\aigw-token-pkce\bin
 - **Pure-3P-only groups (no Anthropic Enterprise seat):** Add `"ANTHROPIC_API_KEY": "gateway-managed"` under `"env"` so
   Claude Code skips `/login` while the gateway authenticates via `x-portkey-api-key` and injects upstream Bedrock /
   Vertex / Foundry credentials.
+- **Claude Desktop on 3P (`inferenceCredentialHelper`) & Enterprise Admin Console:** The exact same MDM-deployed
+  `/opt/aigw/bin/aigw-token-pkce` (using direct `#!/usr/bin/python3`, root-owned `0755`) and
+  `C:\Program Files\aigw\bin\aigw-token-pkce.cmd` (under `C:\Program Files`, not `Program Files (x86)`) work directly
+  for [Claude Desktop credential helpers](https://claude.com/docs/third-party/claude-desktop/credential-helper):
+  ```json
+  {
+    "inferenceCredentialHelper": "/opt/aigw/bin/aigw-token-pkce",
+    "inferenceCredentialHelperWindows": "C:\\Program Files\\aigw\\bin\\aigw-token-pkce.cmd",
+    "inferenceCredentialHelperTtlSec": 3000,
+    "inferenceCredentialHelperTimeoutSec": 60,
+    "inferenceCredentialHelperSilentRefreshEnabled": true
+  }
+  ```
+  - Pass `"inferenceCredentialHelperArgs": ["desktop"]` if you also need `x-portkey-provider` / `x-portkey-config`
+    returned in `{"token":"...","headers":{...}}`, or `["--config", "/opt/aigw/bin/tenant-a.json"]` to share one binary
+    across tenants (in macOS configuration profiles / Windows registry, encode `inferenceCredentialHelperArgs` as a
+    JSON string).
+  - `aigw-token-pkce` honors `CLAUDE_HELPER_CONTEXT`: it allows interactive browser sign-in only when `interactive` (or
+    unset for CLI), and runs silent cache/refresh only for `mid-session-refresh`, `scheduled-task`, `setup-test`, and
+    `background`.
 
 ---
 

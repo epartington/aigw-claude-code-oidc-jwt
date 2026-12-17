@@ -54,7 +54,7 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 
 | File | What it is |
 |---|---|
-| `aigw-token-pkce` | macOS/Linux all-in-one PKCE helper (Python 3 stdlib only): `headers`, `token`, `login`, `status`, `logout`. |
+| `aigw-token-pkce` | macOS/Linux all-in-one PKCE helper (Python 3 stdlib, direct `#!/usr/bin/python3` shebang): `headers`, `desktop`, `token`, `login`, `status`, `logout`, optional `--config <path>`. |
 | `aigw-token-pkce.ps1` / `aigw-token-pkce.cmd` | Native Windows all-in-one PKCE helper (PowerShell 5.1/7+, `System.Net.HttpListener`) and `.cmd` shim. |
 | `config.example.json` | Shared OS-agnostic IdP config template (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_SCOPE`, `AIGW_JWT_HEADER`). Copy to `config.json` alongside the script. |
 | `passthrough-config.example.json` | Example Prisma AIRS / Portkey gateway routing config forwarding `authorization` and `anthropic-beta` to Anthropic. |
@@ -161,6 +161,41 @@ Claude Code caches the JSON headers in memory and reruns `customHeadersHelper` a
 2. Run `/status` to confirm `customHeadersHelper` succeeded with no errors.
 3. Send a prompt and confirm in **Strata Cloud Manager → AI Security → AI Gateway → Observability → Logs** that the
    request shows your IdP user (`email_id`) and `auth_type=JWT`.
+
+## 4. Using the Same Script with Claude Desktop on 3P (`inferenceCredentialHelper`)
+
+The same `aigw-token-pkce` / `aigw-token-pkce.cmd` script also satisfies
+[Claude Desktop's credential helper specification](https://claude.com/docs/third-party/claude-desktop/credential-helper)
+with zero changes to CLI behavior:
+
+- **Default (no args) → bare token:** Prints only `<idp-jwt>` on stdout (logs to stderr).
+- **`desktop` subcommand → JSON token + headers:** Prints `{"token":"<idp-jwt>","headers":{...}}` when
+  `AIGW_PORTKEY_PROVIDER` or `AIGW_PORTKEY_CONFIG` is configured (or `{"token":"<idp-jwt>"}` otherwise).
+- **`CLAUDE_HELPER_CONTEXT` aware:** Allows interactive browser sign-in only when `CLAUDE_HELPER_CONTEXT` is unset
+  (CLI) or `interactive`; for `mid-session-refresh`, `scheduled-task`, `setup-test`, and `background`, attempts silent
+  cache/refresh only and exits `1` rather than blocking on browser input.
+- **Enterprise Admin Console ready:** Uses direct `#!/usr/bin/python3` (not `#!/usr/bin/env`) on macOS/Linux and installs
+  to `C:\Program Files\aigw\bin` (not `Program Files (x86)`) on Windows.
+
+Example cross-platform Claude Desktop configuration (bare token):
+```json
+{
+  "inferenceCredentialHelper": "/opt/aigw/bin/aigw-token-pkce",
+  "inferenceCredentialHelperWindows": "C:\\Program Files\\aigw\\bin\\aigw-token-pkce.cmd",
+  "inferenceCredentialHelperTtlSec": 3000,
+  "inferenceCredentialHelperTimeoutSec": 60,
+  "inferenceCredentialHelperSilentRefreshEnabled": true
+}
+```
+
+| Claude Desktop Key | Purpose |
+|---|---|
+| `inferenceCredentialHelper` | Full path on macOS/Linux (e.g. `/opt/aigw/bin/aigw-token-pkce`). |
+| `inferenceCredentialHelperWindows` | Full path on Windows (e.g. `C:\Program Files\aigw\bin\aigw-token-pkce.cmd`) so one config serves all OSes. |
+| `inferenceCredentialHelperArgs` | Optional JSON string array (no `"`, `%`, or control chars): omit for bare token, `["desktop"]` for JSON + headers, or `["--config", "/opt/aigw/bin/prod.json"]` for multi-tenant setups. |
+| `inferenceCredentialHelperTtlSec` | Cache lifetime in seconds (`3000` for Entra/PingOne; `600` for Okta/Idira; values `<= 120` skip per-turn expiry checks). |
+| `inferenceCredentialHelperTimeoutSec` | Per-run timeout in seconds (default `60`, max `600`; `mid-session-refresh` is capped at `20` s—our `15` s HTTP timeout fits cleanly). |
+| `inferenceCredentialHelperSilentRefreshEnabled` | Default `true`; set `false` only if you want an expiry prompt instead of silent mid-session refresh. |
 
 ## Configuration Keys (`config.json` or Environment Variables)
 

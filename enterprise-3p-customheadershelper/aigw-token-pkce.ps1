@@ -8,14 +8,20 @@
 
   Usage:
     aigw-token-pkce.cmd headers   print JSON headers for Claude Code customHeadersHelper ({"x-portkey-api-key":"<jwt>"})
+    aigw-token-pkce.cmd desktop   print JSON for Claude Desktop inferenceCredentialHelper ({"token":"<jwt>","headers":{...}})
     aigw-token-pkce.cmd [token]   print a raw access token on stdout (cached, refreshed, or browser sign-in)
     aigw-token-pkce.cmd login     run interactive browser sign-in if not already cached/refreshable
     aigw-token-pkce.cmd logout    revoke refresh token at IdP (if advertised) and delete local cache
     aigw-token-pkce.cmd status    show cached token claims and expiry (never prints the token itself)
 
+  Options:
+    --config <path>               full path to a JSON config file (default: adjacent config.json or AIGW_CONFIG)
+
   Configuration:
-    Reads optional config.json next to this script (or path in AIGW_CONFIG).
+    Reads optional config.json next to this script (or --config / AIGW_CONFIG).
     Environment variables always take precedence over config.json.
+    Honors CLAUDE_HELPER_CONTEXT: skips interactive browser login for non-interactive contexts
+    (mid-session-refresh, scheduled-task, setup-test, background).
 
   Environment / config.json keys:
     OIDC_ISSUER               issuer URL; endpoints come from $OIDC_ISSUER/.well-known/openid-configuration
@@ -34,14 +40,31 @@
     AIGW_TOKEN_LOG            optional one-line-per-run log file (never logs tokens)
     AIGW_NO_BROWSER           1 = print URL to stderr instead of auto-opening browser
 #>
-[CmdletBinding()]
 param(
-  [Parameter(Position = 0)]
-  [string]$Command = 'token'
+  [Parameter(ValueFromRemainingArguments = $true)]
+  [string[]]$CliArgs = @()
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# Parse CLI arguments (supports optional --config <path> in any position; strips outer quotes from .cmd args)
+$Command = 'token'
+$script:CliConfigArg = ''
+for ($i = 0; $i -lt $CliArgs.Count; $i++) {
+  $a = $CliArgs[$i].Trim('"')
+  if ($a -eq '--config' -and ($i + 1) -lt $CliArgs.Count) {
+    $script:CliConfigArg = $CliArgs[$i + 1].Trim('"')
+    $i++
+  } elseif ($a.StartsWith('--config=')) {
+    $script:CliConfigArg = $a.Substring(9).Trim('"')
+  } elseif (-not $a.StartsWith('-')) {
+    $Command = $a
+  } else {
+    [Console]::Error.WriteLine('usage: aigw-token-pkce [headers|desktop|token|login|logout|status] [--config <path>]')
+    exit 2
+  }
+}
 
 # Ensure TLS 1.2+ on Windows PowerShell 5.1
 try {
@@ -217,9 +240,15 @@ function Get-Prop($Obj, [string]$Name) {
   return $p.Value
 }
 
-# --- Configuration (env vars override adjacent config.json; initialize LogFile first for StrictMode safety) ---
+# --- Configuration (env vars override --config / AIGW_CONFIG / adjacent config.json; initialize LogFile first for StrictMode safety) ---
 $script:ConfigObj = $null
-$cfgPath = if ($env:AIGW_CONFIG) { $env:AIGW_CONFIG.Trim() } else { Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'config.json' }
+$cfgPath = if ($script:CliConfigArg) {
+  $script:CliConfigArg.Trim()
+} elseif ($env:AIGW_CONFIG) {
+  $env:AIGW_CONFIG.Trim()
+} else {
+  Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'config.json'
+}
 if (Test-Path -LiteralPath $cfgPath) {
   try {
     $script:ConfigObj = ConvertFrom-JsonSafe ([System.IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8))
@@ -255,6 +284,8 @@ $script:HttpTimeout = [int](Get-Cfg 'AIGW_HTTP_TIMEOUT' '15')
 $script:Margin = [int](Get-Cfg 'AIGW_REFRESH_MARGIN' '60')
 $script:RetryWindow = [int](Get-Cfg 'AIGW_RETRY_WINDOW' '5')
 $script:NoBrowser = ((Get-Cfg 'AIGW_NO_BROWSER' '0') -eq '1')
+$script:HelperContext = if ($env:CLAUDE_HELPER_CONTEXT) { $env:CLAUDE_HELPER_CONTEXT.Trim() } else { '' }
+$script:AllowInteractive = ($script:HelperContext -eq '' -or $script:HelperContext -eq 'interactive')
 
 $cfgCache = Get-Cfg 'AIGW_TOKEN_CACHE' ''
 if ($cfgCache) {
@@ -530,7 +561,12 @@ function Get-AccessToken {
     Write-Log 'cached'
   } else {
     $at = Invoke-Refresh
-    if (-not $at) { $at = Invoke-InteractiveLogin }
+    if (-not $at) {
+      if (-not $script:AllowInteractive) {
+        Fail "silent token refresh failed in CLAUDE_HELPER_CONTEXT=$($script:HelperContext); sign in interactively"
+      }
+      $at = Invoke-InteractiveLogin
+    }
   }
 
   [System.IO.File]::WriteAllText($script:ServedFile, '', $Utf8NoBom)
@@ -559,6 +595,22 @@ function Invoke-CmdHeaders {
     $headers['x-portkey-config'] = $script:PortkeyConfig
   }
   [Console]::Out.WriteLine(($headers | ConvertTo-Json -Compress))
+}
+
+function Invoke-CmdDesktop {
+  $at = Get-AccessToken
+  $out = [ordered]@{ token = $at }
+  $extra = [ordered]@{}
+  if (-not [string]::IsNullOrWhiteSpace($script:PortkeyProvider)) {
+    $extra['x-portkey-provider'] = $script:PortkeyProvider
+  }
+  if (-not [string]::IsNullOrWhiteSpace($script:PortkeyConfig)) {
+    $extra['x-portkey-config'] = $script:PortkeyConfig
+  }
+  if ($extra.Count -gt 0) {
+    $out['headers'] = $extra
+  }
+  [Console]::Out.WriteLine(($out | ConvertTo-Json -Compress))
 }
 
 function Invoke-CmdLogin {
@@ -622,9 +674,10 @@ function Invoke-CmdStatus {
 
 switch ($Command) {
   'headers' { Invoke-CmdHeaders }
+  'desktop' { Invoke-CmdDesktop }
   'token'   { Invoke-CmdToken }
   'login'   { Invoke-CmdLogin }
   'logout'  { Invoke-CmdLogout }
   'status'  { Invoke-CmdStatus }
-  default   { Write-Stderr 'usage: aigw-token-pkce [headers|token|login|logout|status]'; exit 2 }
+  default   { Write-Stderr 'usage: aigw-token-pkce [headers|desktop|token|login|logout|status] [--config <path>]'; exit 2 }
 }
